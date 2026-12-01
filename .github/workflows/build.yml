@@ -1,0 +1,69 @@
+name: Сборка APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.3"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Подготовка Godot и ключа подписи
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates/ ~/.config/
+          cp -r /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/ || true
+          cp -r /root/.config/godot ~/.config/ || true
+          if [ ! -f /root/debug.keystore ]; then
+            keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
+              -keystore /root/debug.keystore -storepass android \
+              -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          fi
+
+      - name: Импорт проекта
+        run: godot --headless --import 2>&1 | tail -n 30 || true
+
+      - name: Проверка кода
+        run: |
+          godot --headless --quit-after 300 -- --smoke 2>&1 | tee check.log
+          if grep -E "SCRIPT ERROR|Parse Error|Compile Error|Invalid call|Invalid access|Invalid get|Invalid set" check.log; then
+            echo "::error::В коде игры есть ошибки — смотри лог выше"
+            exit 1
+          fi
+
+      - name: Сборка APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /root/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          sed -i "s/^version\/code=.*/version\/code=${{ github.run_number }}/; s/^version\/name=.*/version\/name=\"0.1.${{ github.run_number }}\"/" export_presets.cfg
+          mkdir -p build
+          godot --headless --export-debug "Android" build/TrenchFront.apk 2>&1 | tail -n 60
+          ls -la build
+          test -f build/TrenchFront.apk
+
+      - name: Сохранить APK как артефакт
+        uses: actions/upload-artifact@v4
+        with:
+          name: TrenchFront-apk
+          path: build/TrenchFront.apk
+
+      - name: Опубликовать в Releases (удобно скачать с телефона)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Сборка ${{ github.run_number }}
+          body: APK для установки на Android. Скачайте TrenchFront.apk и откройте на телефоне.
+          files: build/TrenchFront.apk
+          prerelease: true
