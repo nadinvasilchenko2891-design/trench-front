@@ -35,7 +35,7 @@ jobs:
 
       - name: Проверка кода
         run: |
-          godot --headless --quit-after 4000 -- --smoke 2>&1 | tee check.log
+          godot --headless --quit-after 5000 -- --smoke 2>&1 | tee check.log
           grep "SMOKE: бой окончен" check.log || echo "::warning::Бой не закончился за время проверки"
           if grep -E "SCRIPT ERROR|Parse Error|Compile Error|Invalid call|Invalid access|Invalid get|Invalid set" check.log; then
             echo "::error::В коде игры есть ошибки — смотри лог выше"
