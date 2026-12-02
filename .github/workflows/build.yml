@@ -37,7 +37,7 @@ jobs:
         run: |
           godot --headless --quit-after 5000 -- --smoke 2>&1 | tee check.log
           grep "SMOKE: бой окончен" check.log || echo "::warning::Бой не закончился за время проверки"
-          if ! grep -q "SMOKE: шаг 9.0_undrive" check.log; then
+          if ! grep -q "SMOKE: шаг 9_undrive" check.log; then
             echo "::error::Проверка не дошла до конца — игра не запустилась или упала"
             exit 1
           fi
