@@ -142,8 +142,9 @@ func _build_missions() -> void:
 			status = "  [пройдена]"
 		elif not main.mission_open(i):
 			status = "  [закрыта]"
-		var text := "%d. %s — %d монет, танков %d%s" % [i + 1, m["name"], m["reward"], m["tanks"], status]
-		var b := _button(text, Vector2(600, 72), 22)
+		var th: Dictionary = main.themes[int(m.get("theme", 0))]
+		var text := "%d. %s (%s) — %d монет, танков %d%s" % [i + 1, m["name"], th["name"], m["reward"], m["tanks"], status]
+		var b := _button(text, Vector2(620, 72), 20)
 		b.disabled = not main.mission_open(i)
 		b.pressed.connect(Callable(main, "start_mission").bind(i))
 		grid.add_child(b)

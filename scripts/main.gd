@@ -14,7 +14,7 @@ extends Node2D
 
 const WORLD := Vector2(3600, 2000)
 const SOLDIERS_PER_TRENCH := 10
-const TANKS_PER_SIDE := 5
+const TANKS_PER_SIDE := 12  # у игрока 12 танков
 const TRENCHES := [[300.0, 450.0], [3300.0, 3150.0]]  # [наши], [враги]
 const TRENCH_TOP := 300.0
 const TRENCH_BOTTOM := 1700.0
@@ -27,6 +27,9 @@ const SOLDIER_RADIUS := 12.0
 const TANK_RADIUS := 34.0
 const SOLDIER_SPEED := 80.0
 const NAV_CELL := 50.0
+const SW_CELL := 20.0
+const GRID := 100.0
+const TANK_S := 0.72  # масштаб рисунка танка
 const SAVE_PATH := "user://save.json"
 const MAX_LEVEL := 10
 
@@ -71,6 +74,30 @@ const UPGRADES := [
 	{"id": "coins", "name": "Трофеи", "desc": "+10% монет за бой за уровень"},
 ]
 
+# Карты (погода). У каждой миссии своя: номер миссии по кругу — лето, зима, пустыня, лес, дождь.
+const THEMES := [
+	{"name": "Лето", "ground": Color(0.42, 0.33, 0.22), "swamp": Color(0.25, 0.30, 0.17), "water": Color(0.19, 0.25, 0.20),
+		"reed": Color(0.45, 0.50, 0.25), "trench": Color(0.22, 0.16, 0.10), "edge": Color(0.34, 0.26, 0.17),
+		"sand": Color(0.62, 0.55, 0.40), "crater": Color(0.27, 0.21, 0.14), "obstacle": "swamp", "weather": "",
+		"blobs": 16, "slow": 0.45, "mud": 1.0},
+	{"name": "Зима", "ground": Color(0.86, 0.88, 0.91), "swamp": Color(0.72, 0.83, 0.90), "water": Color(0.62, 0.77, 0.88),
+		"reed": Color(0.55, 0.52, 0.42), "trench": Color(0.42, 0.40, 0.38), "edge": Color(0.95, 0.96, 0.98),
+		"sand": Color(0.80, 0.80, 0.78), "crater": Color(0.50, 0.48, 0.45), "obstacle": "ice", "weather": "snow",
+		"blobs": 14, "slow": 0.5, "mud": 0.9},
+	{"name": "Пустыня", "ground": Color(0.84, 0.72, 0.48), "swamp": Color(0.74, 0.60, 0.38), "water": Color(0.66, 0.52, 0.32),
+		"reed": Color(0.42, 0.47, 0.24), "trench": Color(0.55, 0.42, 0.24), "edge": Color(0.76, 0.63, 0.41),
+		"sand": Color(0.92, 0.84, 0.64), "crater": Color(0.62, 0.50, 0.32), "obstacle": "quicksand", "weather": "",
+		"blobs": 12, "slow": 0.4, "mud": 1.0},
+	{"name": "Лес", "ground": Color(0.30, 0.40, 0.20), "swamp": Color(0.22, 0.31, 0.15), "water": Color(0.18, 0.27, 0.13),
+		"reed": Color(0.36, 0.50, 0.22), "trench": Color(0.22, 0.17, 0.10), "edge": Color(0.30, 0.34, 0.18),
+		"sand": Color(0.55, 0.50, 0.36), "crater": Color(0.26, 0.22, 0.14), "obstacle": "forest", "weather": "",
+		"blobs": 20, "slow": 0.55, "mud": 1.0},
+	{"name": "Дождь", "ground": Color(0.32, 0.27, 0.20), "swamp": Color(0.22, 0.26, 0.18), "water": Color(0.25, 0.31, 0.33),
+		"reed": Color(0.36, 0.42, 0.22), "trench": Color(0.18, 0.14, 0.10), "edge": Color(0.27, 0.22, 0.15),
+		"sand": Color(0.50, 0.45, 0.34), "crater": Color(0.20, 0.17, 0.12), "obstacle": "swamp", "weather": "rain",
+		"blobs": 22, "slow": 0.45, "mud": 0.85},
+]
+
 const COL_GROUND := Color(0.42, 0.33, 0.22)
 const COL_SWAMP := Color(0.25, 0.30, 0.17)
 const COL_SWAMP_WATER := Color(0.19, 0.25, 0.20)
@@ -97,6 +124,22 @@ const COL_WRECK := Color(0.16, 0.15, 0.13)
 var world_size := WORLD
 var missions: Array = []
 var upgrades := UPGRADES
+var themes := THEMES
+var theme: Dictionary = THEMES[0]
+var bg: Node2D
+var decals: Node2D
+var decals_dirty := true
+var decals_t := 0.0
+var perf_us := 0
+var perf_frames := 0
+var trees: Array = []
+var swamp_grid := PackedByteArray()
+var sw_w := 0
+var sw_h := 0
+var grid: Dictionary = {}
+var mine_grid: Dictionary = {}
+var tank_hull := PackedVector2Array()
+var tank_turret := PackedVector2Array()
 var max_level := MAX_LEVEL
 
 var cam: Camera2D
@@ -162,6 +205,16 @@ func _ready() -> void:
 	cam = Camera2D.new()
 	add_child(cam)
 	cam.make_current()
+	# Фон (земля, болота, окопы) рисуется один раз, следы боя — только при изменениях.
+	bg = Node2D.new()
+	bg.z_index = -10
+	bg.draw.connect(_draw_bg)
+	add_child(bg)
+	decals = Node2D.new()
+	decals.z_index = -5
+	decals.draw.connect(_draw_decals)
+	add_child(decals)
+	_make_tank_shapes()
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = preload("res://scripts/hud.gd").new()
@@ -175,7 +228,6 @@ func _ready() -> void:
 	menu = preload("res://scripts/menu.gd").new()
 	menu.main = self
 	menu_layer.add_child(menu)
-	_make_ground()
 	if smoke:
 		save_data = _new_save()
 		save_data["coins"] = 5000
@@ -210,6 +262,8 @@ func _make_missions() -> void:
 			"wave": mini(8, 4 + k / 4),
 			"reward": 700 + 60 * k,
 		})
+	for i in missions.size():
+		missions[i]["theme"] = i % THEMES.size()
 
 
 # Насколько вражеские танки сильнее наших базовых: растёт с каждой миссией.
@@ -287,6 +341,7 @@ func mission_open(i: int) -> bool:
 func start_mission(i: int) -> void:
 	mission_idx = clampi(i, 0, missions.size() - 1)
 	cfg = missions[mission_idx]
+	theme = THEMES[int(cfg.get("theme", 0))]
 	in_battle = true
 	menu.visible = false
 	hud.visible = true
@@ -309,16 +364,25 @@ func go_menu() -> void:
 
 # ================================================================ подготовка
 
-func _make_ground() -> void:
+func _make_terrain() -> void:
+	# Карта своя у каждой миссии: погода (лето, зима, пустыня, лес, дождь) и расположение
+	# болот / льда / зыбучих песков / рощ. Рисуется один раз в фоновом слое.
 	var r := RandomNumberGenerator.new()
-	r.seed = 7
+	r.seed = 7 + mission_idx * 31
+	ground_spots.clear()
+	swamp_groups.clear()
+	swamp_blobs.clear()
+	reeds.clear()
+	trees.clear()
+	var ground: Color = theme["ground"]
 	for i in 320:
 		ground_spots.append({
 			"p": Vector2(r.randf_range(0, WORLD.x), r.randf_range(0, WORLD.y)),
 			"r": r.randf_range(20.0, 70.0),
-			"c": COL_GROUND.darkened(r.randf_range(-0.08, 0.12)),
+			"c": ground.darkened(r.randf_range(-0.08, 0.12)),
 		})
-	for i in 16:
+	var forest: bool = theme["obstacle"] == "forest"
+	for i in int(theme["blobs"]):
 		var c := Vector2(r.randf_range(750.0, 2850.0), r.randf_range(250.0, 1750.0))
 		var group: Array = []
 		for j in 5:
@@ -327,11 +391,41 @@ func _make_ground() -> void:
 			var blob := {"p": bp, "r": br}
 			group.append(blob)
 			swamp_blobs.append(blob)
-			for k in 4:
-				var a := r.randf_range(0, TAU)
-				reeds.append(bp + Vector2.from_angle(a) * br * r.randf_range(0.6, 0.95))
+			if forest:
+				for k in 5:
+					var a := r.randf_range(0, TAU)
+					trees.append({"p": bp + Vector2.from_angle(a) * br * r.randf_range(0.0, 0.8), "r": r.randf_range(18.0, 30.0)})
+			else:
+				for k in 4:
+					var a := r.randf_range(0, TAU)
+					reeds.append(bp + Vector2.from_angle(a) * br * r.randf_range(0.6, 0.95))
 		swamp_groups.append(group)
 	_build_nav()
+	_build_swamp_grid()
+	if bg != null:
+		bg.queue_redraw()
+	hud.terrain_changed()
+
+
+func _build_swamp_grid() -> void:
+	# Сетка 20×20: в каких клетках болото. Проверка «в болоте ли боец» — одно чтение.
+	sw_w = int(WORLD.x / SW_CELL)
+	sw_h = int(WORLD.y / SW_CELL)
+	swamp_grid = PackedByteArray()
+	swamp_grid.resize(sw_w * sw_h)
+	swamp_grid.fill(0)
+	for b in swamp_blobs:
+		var bp: Vector2 = b["p"]
+		var br: float = b["r"]
+		var x0 := maxi(0, int((bp.x - br) / SW_CELL))
+		var x1 := mini(sw_w - 1, int((bp.x + br) / SW_CELL))
+		var y0 := maxi(0, int((bp.y - br) / SW_CELL))
+		var y1 := mini(sw_h - 1, int((bp.y + br) / SW_CELL))
+		for x in range(x0, x1 + 1):
+			for y in range(y0, y1 + 1):
+				var c := (Vector2(x, y) + Vector2(0.5, 0.5)) * SW_CELL
+				if c.distance_to(bp) < br:
+					swamp_grid[y * sw_w + x] = 1
 
 
 func _start_battle() -> void:
@@ -364,6 +458,8 @@ func _start_battle() -> void:
 	fire_pending = false
 	aim_t = 0.0
 	touches.clear()
+	decals_dirty = true
+	_make_terrain()
 	var enemy_grad := float(cfg.get("grad", 0.0))
 	grad_cd = [0.0, enemy_grad if enemy_grad > 0.0 else INF]
 
@@ -444,15 +540,20 @@ func _start_battle() -> void:
 				"manual": false,
 				"hold_t": 0.0,
 				"replan_t": 0.0,
+				"trk": 0.0,
+				"recoil": 0.0,
+				"hurt": 0.0,
 				"ang": a,
 				"tur": a,
 			})
-	var sasha: Dictionary = tanks[2]
+	var sasha: Dictionary = tanks[5]
 	sasha["hero"] = "Саша"
 	var sasha_k := tank_hp_k * (1.0 + 0.25 * level("sasha"))
 	sasha["hp"] = 450.0 * sasha_k
 	sasha["max_hp"] = 450.0 * sasha_k
 	units = soldiers + tanks
+	for i in units.size():
+		units[i]["id"] = i
 
 	var n_mines := int(round(int(cfg.get("mines", 45)) * maxf(0.2, 1.0 - 0.07 * level("mines"))))
 	for i in n_mines:
@@ -460,10 +561,17 @@ func _start_battle() -> void:
 			"pos": Vector2(rng.randf_range(800.0, 2800.0), rng.randf_range(260.0, 1740.0)),
 			"alive": true,
 		})
+	mine_grid.clear()
+	for m in mines:
+		var mp: Vector2 = m["pos"]
+		var key := _gkey(int(mp.x / GRID), int(mp.y / GRID))
+		if not mine_grid.has(key):
+			mine_grid[key] = []
+		mine_grid[key].append(m)
 
 	cam.zoom = Vector2.ONE * 0.6
 	cam.position = Vector2(1000, 1000)
-	_say("Миссия %d: %s" % [mission_idx + 1, cfg.get("name", "")])
+	_say("Миссия %d: %s — %s" % [mission_idx + 1, cfg.get("name", ""), theme["name"]])
 
 
 func grad_reload() -> float:
@@ -531,6 +639,7 @@ func _process(delta: float) -> void:
 		return
 	if smoke:
 		_smoke_script()
+	var t0 := Time.get_ticks_usec()
 	if winner == -1:
 		battle_time += dt
 		aim_t -= dt
@@ -538,22 +647,31 @@ func _process(delta: float) -> void:
 		_update_soldiers(dt)
 		_update_tanks(dt)
 		_update_grad(dt)
+	_rebuild_grid()
+	if winner == -1:
 		_check_mines()
 	_update_shots(dt)
 	_update_fx(dt)
+	perf_us += Time.get_ticks_usec() - t0
+	perf_frames += 1
 	if winner == -1:
 		_check_winner()
 	else:
 		end_timer += dt
 		if smoke and end_timer > 3.0:
 			battles += 1
-			start_mission(missions.size() - 1 if mission_idx == 0 else 0)
+			start_mission((battles * 7) % missions.size())
 	if message_t > 0.0:
 		message_t -= dt
 	if drive and not driven.is_empty():
 		var dp: Vector2 = driven["pos"]
 		cam.position = cam.position.lerp(dp, minf(1.0, 4.0 * dt))
 	_clamp_camera()
+	decals_t -= dt
+	if decals_dirty and decals_t <= 0.0:
+		decals_dirty = false
+		decals_t = 0.25
+		decals.queue_redraw()
 	queue_redraw()
 	hud.queue_redraw()
 
@@ -878,14 +996,14 @@ func _update_soldiers(dt: float) -> void:
 		var team: int = s["team"]
 		var state: String = s["state"]
 		var kind: String = s["kind"]
-		var target: Dictionary = _nearest_enemy(pos, team, float(s["range"]), false)
+		var target: Dictionary = _cached(s, "tgt", float(s["range"]), false, dt)
 		var move_to := pos
 		var moving := false
 		if state == "move" or state == "return":
 			move_to = s["goal"]
 			moving = true
 		elif state == "attack":
-			var far: Dictionary = _nearest_enemy(pos, team, INF, false)
+			var far: Dictionary = _cached(s, "far", INF, false, dt)
 			if not far.is_empty():
 				var fp: Vector2 = far["pos"]
 				if pos.distance_to(fp) > float(s["stop"]):
@@ -896,7 +1014,7 @@ func _update_soldiers(dt: float) -> void:
 			s["delay"] = float(s["delay"]) - dt
 			moving = false
 		if moving:
-			var speed := SOLDIER_SPEED * float(s["spd"]) * (0.45 if _in_swamp(pos) else 1.0)
+			var speed := SOLDIER_SPEED * float(s["spd"]) * float(theme["mud"]) * (float(theme["slow"]) if _in_swamp(pos) else 1.0)
 			var d := move_to - pos
 			var dist := d.length()
 			if dist <= speed * dt + 1.0:
@@ -917,7 +1035,7 @@ func _update_soldiers(dt: float) -> void:
 			_heal_around(pos, team, dt)
 		if kind == "bazooka":
 			s["bz_cd"] = float(s["bz_cd"]) - dt
-			var armor: Dictionary = _nearest_enemy(pos, team, 600.0, true)
+			var armor: Dictionary = _cached(s, "arm", 600.0, true, dt)
 			if not armor.is_empty() and float(s["bz_cd"]) <= 0.0:
 				_fire_rocket(s, armor["pos"])
 				continue
@@ -955,7 +1073,9 @@ func _update_tanks(dt: float) -> void:
 			pos = t["pos"]
 		t["cd"] = float(t["cd"]) - dt
 		t["mg_cd"] = float(t["mg_cd"]) - dt
-		var target: Dictionary = _nearest_enemy(pos, team, 600.0, false)
+		t["recoil"] = maxf(0.0, float(t["recoil"]) - dt * 4.0)
+		t["hurt"] = maxf(0.0, float(t["hurt"]) - dt)
+		var target: Dictionary = _cached(t, "tgt", 600.0, false, dt)
 		if target.is_empty():
 			continue
 		var tp: Vector2 = target["pos"]
@@ -967,6 +1087,7 @@ func _update_tanks(dt: float) -> void:
 			var muzzle := pos + Vector2.from_angle(float(t["tur"])) * 66.0
 			_spawn_shot(muzzle, tp, team, float(t["dmg"]), 0.04, 800.0, "shell")
 			_flash(muzzle, 14.0)
+			t["recoil"] = 1.0
 		if not target["tank"] and float(t["mg_cd"]) <= 0.0 and pos.distance_to(tp) < 450.0:
 			t["mg_cd"] = 0.25
 			_spawn_shot(pos, tp, team, 6.0, 0.12, 900.0, "bullet")
@@ -975,7 +1096,7 @@ func _update_tanks(dt: float) -> void:
 func _tank_ai(t: Dictionary, dt: float) -> void:
 	# Танк сам едет к ближайшему врагу и останавливается на дистанции стрельбы.
 	var pos: Vector2 = t["pos"]
-	var near: Dictionary = _nearest_enemy(pos, int(t["team"]), INF, false)
+	var near: Dictionary = _cached(t, "far", INF, false, dt)
 	if near.is_empty():
 		t["has_goal"] = false
 		return
@@ -995,18 +1116,21 @@ func _tank_ai(t: Dictionary, dt: float) -> void:
 func _build_nav() -> void:
 	# Карта делится на клетки 50×50. Клетки в болоте (с запасом под ширину танка)
 	# закрыты, и маршрут танка прокладывается только по сухой земле.
+	astar = AStarGrid2D.new()
 	astar.region = Rect2i(0, 0, int(WORLD.x / NAV_CELL), int(WORLD.y / NAV_CELL))
 	astar.cell_size = Vector2(NAV_CELL, NAV_CELL)
 	astar.offset = Vector2(NAV_CELL, NAV_CELL) * 0.5
 	astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	astar.update()
-	for x in astar.region.size.x:
-		for y in astar.region.size.y:
-			var c := (Vector2(x, y) + Vector2(0.5, 0.5)) * NAV_CELL
-			for b in swamp_blobs:
-				if c.distance_to(b["p"]) < float(b["r"]) + 38.0:
+	var size := astar.region.size
+	for b in swamp_blobs:
+		var bp: Vector2 = b["p"]
+		var br: float = float(b["r"]) + 38.0
+		for x in range(maxi(0, int((bp.x - br) / NAV_CELL)), mini(size.x - 1, int((bp.x + br) / NAV_CELL)) + 1):
+			for y in range(maxi(0, int((bp.y - br) / NAV_CELL)), mini(size.y - 1, int((bp.y + br) / NAV_CELL)) + 1):
+				var c := (Vector2(x, y) + Vector2(0.5, 0.5)) * NAV_CELL
+				if c.distance_to(bp) < br:
 					astar.set_point_solid(Vector2i(x, y), true)
-					break
 
 
 func _nav_cell(p: Vector2) -> Vector2i:
@@ -1060,7 +1184,7 @@ func _follow_path(t: Dictionary, dt: float) -> void:
 	var path: PackedVector2Array = t["path"]
 	var pi: int = t["pi"]
 	var pos: Vector2 = t["pos"]
-	var speed := 55.0 * float(t["spd_k"]) * (0.35 if _in_swamp(pos) else 1.0)
+	var speed := 55.0 * float(t["spd_k"]) * float(theme["mud"]) * (0.35 if _in_swamp(pos) else 1.0)
 	# Пропускаем точки, которые уже рядом.
 	while pi < path.size() - 1 and pos.distance_to(path[pi]) < 35.0:
 		pi += 1
@@ -1078,6 +1202,7 @@ func _follow_path(t: Dictionary, dt: float) -> void:
 	t["ang"] = rotate_toward(float(t["ang"]), want, 1.8 * dt)
 	if absf(angle_difference(float(t["ang"]), want)) < 0.6:
 		pos += Vector2.from_angle(float(t["ang"])) * speed * dt
+		t["trk"] = float(t["trk"]) + speed * dt
 	t["pos"] = pos.clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
 
 
@@ -1090,17 +1215,20 @@ func _update_driven(t: Dictionary, dt: float) -> void:
 		if absf(angle_difference(float(t["ang"]), want)) < 0.9:
 			var speed := 65.0 * float(t["spd_k"]) * minf(1.0, joy.length()) * (0.4 if _in_swamp(pos) else 1.0)
 			pos += Vector2.from_angle(float(t["ang"])) * speed * dt
+			t["trk"] = float(t["trk"]) + speed * dt
 	pos = pos.clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
 	t["pos"] = pos
 	t["cd"] = float(t["cd"]) - dt
 	t["mg_cd"] = float(t["mg_cd"]) - dt
+	t["recoil"] = maxf(0.0, float(t["recoil"]) - dt * 4.0)
+	t["hurt"] = maxf(0.0, float(t["hurt"]) - dt)
 	var has_aim := false
 	var aim := Vector2.ZERO
 	if aim_t > 0.0:
 		aim = aim_point
 		has_aim = true
 	else:
-		var target: Dictionary = _nearest_enemy(pos, 0, 650.0, false)
+		var target: Dictionary = _cached(t, "tgt", 650.0, false, dt)
 		if not target.is_empty():
 			aim = target["pos"]
 			has_aim = true
@@ -1123,6 +1251,7 @@ func _update_driven(t: Dictionary, dt: float) -> void:
 			dist = clampf(muzzle.distance_to(aim), 60.0, 750.0)
 		_spawn_shot(muzzle, muzzle + dir * dist, 0, float(t["dmg"]) * 1.2, 0.0, 900.0, "shell")
 		_flash(muzzle, 16.0)
+		t["recoil"] = 1.0
 
 
 func _update_grad(dt: float) -> void:
@@ -1184,20 +1313,25 @@ func _heal_around(pos: Vector2, team: int, dt: float) -> void:
 
 
 func _check_mines() -> void:
-	for m in mines:
-		if not m["alive"]:
+	# Каждый боец проверяет только мины в своей и соседних клетках.
+	for u in units:
+		if not u["alive"] or u["state"] == "trench":
 			continue
-		var mp: Vector2 = m["pos"]
-		for u in units:
-			if not u["alive"] or u["state"] == "trench":
-				continue
-			var rad := 30.0 if u["tank"] else 16.0
-			if mp.distance_to(u["pos"]) < rad:
-				m["alive"] = false
-				_explode(mp, -1, 160.0, 75.0, "mine")
-				if u["team"] == 0:
-					_say("Подрыв на мине!")
-				break
+		var p: Vector2 = u["pos"]
+		var cx := int(p.x / GRID)
+		var cy := int(p.y / GRID)
+		var rad := 30.0 if u["tank"] else 16.0
+		for dx in range(-1, 2):
+			for dy in range(-1, 2):
+				var arr = mine_grid.get(_gkey(cx + dx, cy + dy))
+				if arr == null:
+					continue
+				for m in arr:
+					if m["alive"] and p.distance_to(m["pos"]) < rad:
+						m["alive"] = false
+						_explode(m["pos"], -1, 160.0, 75.0, "mine")
+						if u["team"] == 0:
+							_say("Подрыв на мине!")
 
 
 # ================================================================ выстрелы и урон
@@ -1254,13 +1388,21 @@ func _explode(pos: Vector2, team: int, dmg: float, radius: float, kind: String) 
 	craters.append({"pos": pos, "r": radius * 0.45})
 	if craters.size() > 160:
 		craters.pop_front()
-	for u in units:
-		if not u["alive"]:
-			continue
-		if team != -1 and u["team"] == team:
-			continue
-		if pos.distance_to(u["pos"]) < radius:
-			_damage(u, dmg, kind)
+	decals_dirty = true
+	var cx := int(pos.x / GRID)
+	var cy := int(pos.y / GRID)
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			var arr = grid.get(_gkey(cx + dx, cy + dy))
+			if arr == null:
+				continue
+			for u in arr:
+				if not u["alive"]:
+					continue
+				if team != -1 and u["team"] == team:
+					continue
+				if pos.distance_to(u["pos"]) < radius:
+					_damage(u, dmg, kind)
 
 
 func _damage(u: Dictionary, dmg: float, kind: String) -> void:
@@ -1275,8 +1417,11 @@ func _damage(u: Dictionary, dmg: float, kind: String) -> void:
 	elif u["state"] == "trench":
 		k = 0.4 if kind == "grad" else 0.5
 	u["hp"] = float(u["hp"]) - dmg * k
+	if u["tank"]:
+		u["hurt"] = 0.12
 	if float(u["hp"]) > 0.0:
 		return
+	decals_dirty = true
 	u["hp"] = 0.0
 	u["alive"] = false
 	if int(u["team"]) == 1:
@@ -1343,7 +1488,10 @@ func _check_winner() -> void:
 		write_save()
 		result_text = "+%d монет (за врагов %d, за миссию %d, с трофеями). Всего: %d" % [reward, battle_coins, bonus, coins()]
 		if smoke:
-			print("SMOKE: бой окончен, победили ", "наши" if winner == 0 else "враги")
+			print("SMOKE: бой окончен (миссия %d, %s), победили " % [mission_idx + 1, theme["name"]], "наши" if winner == 0 else "враги",
+			", логика боя %.2f мс на кадр" % (perf_us / 1000.0 / maxi(1, perf_frames)))
+		perf_us = 0
+		perf_frames = 0
 
 
 # ================================================================ поиск
@@ -1361,21 +1509,65 @@ func _nearest_enemy(pos: Vector2, team: int, max_range: float, tanks_only: bool)
 	return best
 
 
+func _gkey(cx: int, cy: int) -> int:
+	return cx * 1000 + cy
+
+
+func _rebuild_grid() -> void:
+	# Раскладываем живых по клеткам 100×100, чтобы пули и взрывы проверяли только соседей.
+	grid.clear()
+	for u in units:
+		if not u["alive"]:
+			continue
+		var p: Vector2 = u["pos"]
+		var key := _gkey(int(p.x / GRID), int(p.y / GRID))
+		if not grid.has(key):
+			grid[key] = []
+		grid[key].append(u)
+
+
 func _hit_test(pos: Vector2, team: int) -> Dictionary:
-	for u in tanks:
-		if u["alive"] and u["team"] != team and pos.distance_to(u["pos"]) < TANK_RADIUS:
-			return u
-	for u in soldiers:
-		if u["alive"] and u["team"] != team and pos.distance_to(u["pos"]) < SOLDIER_RADIUS:
-			return u
+	var cx := int(pos.x / GRID)
+	var cy := int(pos.y / GRID)
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			var arr = grid.get(_gkey(cx + dx, cy + dy))
+			if arr == null:
+				continue
+			for u in arr:
+				if not u["alive"] or u["team"] == team:
+					continue
+				var r := TANK_RADIUS if u["tank"] else SOLDIER_RADIUS
+				if pos.distance_squared_to(u["pos"]) < r * r:
+					return u
 	return {}
 
 
 func _in_swamp(pos: Vector2) -> bool:
-	for b in swamp_blobs:
-		if pos.distance_to(b["p"]) < float(b["r"]):
-			return true
-	return false
+	var x := int(pos.x / SW_CELL)
+	var y := int(pos.y / SW_CELL)
+	if x < 0 or y < 0 or x >= sw_w or y >= sw_h:
+		return false
+	return swamp_grid[y * sw_w + x] == 1
+
+
+func _cached(u: Dictionary, key: String, max_range: float, tanks_only: bool, dt: float) -> Dictionary:
+	# Цель запоминается на 0.25–0.45 с, а не ищется каждый кадр заново.
+	var tkey := key + "_t"
+	var left := float(u.get(tkey, 0.0)) - dt
+	var idx := int(u.get(key, -1))
+	var pos: Vector2 = u["pos"]
+	if left > 0.0:
+		u[tkey] = left
+		if idx < 0:
+			return {}
+		var cur: Dictionary = units[idx]
+		if cur["alive"] and pos.distance_to(cur["pos"]) < max_range:
+			return cur
+	u[tkey] = rng.randf_range(0.25, 0.45)
+	var found := _nearest_enemy(pos, int(u["team"]), max_range, tanks_only)
+	u[key] = int(found["id"]) if not found.is_empty() else -1
+	return found
 
 
 func count_alive(team: int, want_tanks: bool) -> int:
@@ -1388,48 +1580,98 @@ func count_alive(team: int, want_tanks: bool) -> int:
 
 # ================================================================ рисование мира
 
-func _draw() -> void:
-	var view := get_view_rect().grow(160.0)
-	draw_rect(Rect2(-2000, -2000, WORLD.x + 4000, WORLD.y + 4000), COL_GROUND.darkened(0.25))
-	draw_rect(Rect2(Vector2.ZERO, WORLD), COL_GROUND)
-	for g in ground_spots:
-		if view.has_point(g["p"]):
-			draw_circle(g["p"], g["r"], g["c"])
+func _make_tank_shapes() -> void:
+	# Форма корпуса и башни как у танка в «Измаил: Последний рубеж».
+	var L := 108.0
+	var W := 62.0
+	tank_hull = PackedVector2Array([Vector2(-L / 2 + 4, -W / 2 + 14), Vector2(L / 2 - 14, -W / 2 + 14), Vector2(L / 2, -W / 2 + 22),
+		Vector2(L / 2, W / 2 - 22), Vector2(L / 2 - 14, W / 2 - 14), Vector2(-L / 2 + 4, W / 2 - 14)])
+	tank_turret = PackedVector2Array()
+	for i in 20:
+		var a := TAU * i / 20.0
+		var rx := 27.0 if cos(a) > 0 else 22.0
+		tank_turret.append(Vector2(cos(a) * rx, sin(a) * 21.0))
 
+
+func _closed(poly: PackedVector2Array) -> PackedVector2Array:
+	var out := poly.duplicate()
+	out.append(poly[0])
+	return out
+
+
+func _draw_bg() -> void:
+	# Статичный фон: рисуется один раз за миссию.
+	var c := bg
+	var ground: Color = theme["ground"]
+	c.draw_rect(Rect2(-2000, -2000, WORLD.x + 4000, WORLD.y + 4000), ground.darkened(0.25))
+	c.draw_rect(Rect2(Vector2.ZERO, WORLD), ground)
+	for g in ground_spots:
+		c.draw_circle(g["p"], g["r"], g["c"])
+	var obstacle: String = theme["obstacle"]
+	var swamp: Color = theme["swamp"]
+	var water: Color = theme["water"]
 	for group in swamp_groups:
 		for b in group:
-			if view.has_point(b["p"]):
-				draw_circle(b["p"], b["r"], COL_SWAMP)
-		for b in group:
-			if view.has_point(b["p"]):
-				draw_circle(b["p"], float(b["r"]) * 0.6, COL_SWAMP_WATER)
+			c.draw_circle(b["p"], b["r"], swamp)
+		if obstacle != "forest":
+			for b in group:
+				c.draw_circle(b["p"], float(b["r"]) * 0.6, water)
+		if obstacle == "ice":
+			for b in group:
+				var bp: Vector2 = b["p"]
+				var br: float = b["r"]
+				c.draw_line(bp + Vector2(-br * 0.4, -br * 0.1), bp + Vector2(br * 0.1, -br * 0.35), Color(1, 1, 1, 0.6), 3.0)
+				c.draw_line(bp + Vector2(-br * 0.1, br * 0.2), bp + Vector2(br * 0.35, 0.0), Color(1, 1, 1, 0.45), 2.0)
+		elif obstacle == "quicksand":
+			for b in group:
+				c.draw_arc(b["p"], float(b["r"]) * 0.35, 0.0, TAU, 20, water.darkened(0.2), 2.0)
+	var reed: Color = theme["reed"]
 	for rp in reeds:
-		if view.has_point(rp):
-			var p: Vector2 = rp
-			draw_line(p, p + Vector2(-3, -10), COL_REED, 2.0)
-			draw_line(p, p + Vector2(2, -12), COL_REED, 2.0)
-			draw_line(p, p + Vector2(5, -8), COL_REED, 2.0)
-
-	for c in craters:
-		if view.has_point(c["pos"]):
-			draw_circle(c["pos"], float(c["r"]) + 4.0, COL_GROUND.darkened(0.15))
-			draw_circle(c["pos"], c["r"], COL_CRATER)
-
+		var p: Vector2 = rp
+		c.draw_line(p, p + Vector2(-3, -10), reed, 2.0)
+		c.draw_line(p, p + Vector2(2, -12), reed, 2.0)
+		c.draw_line(p, p + Vector2(5, -8), reed, 2.0)
+	for t in trees:
+		var tp: Vector2 = t["p"]
+		var tr: float = t["r"]
+		c.draw_circle(tp + Vector2(6, 8), tr, Color(0, 0, 0, 0.25))
+		c.draw_circle(tp, tr, Color(0.13, 0.30, 0.12))
+		c.draw_circle(tp + Vector2(-tr * 0.25, -tr * 0.25), tr * 0.6, Color(0.20, 0.40, 0.17))
+		c.draw_circle(tp + Vector2(-tr * 0.35, -tr * 0.35), tr * 0.25, Color(0.30, 0.52, 0.25))
 	for team in 2:
 		for x in TRENCHES[team]:
-			_draw_trench(x, team)
+			_draw_trench(c, x, team)
 		if team == 0 or float(cfg.get("grad", 0.0)) > 0.0:
-			_draw_launcher(LAUNCHER_POS[team], team)
+			_draw_launcher(c, LAUNCHER_POS[team], team)
 
+
+func _draw_decals() -> void:
+	# Следы боя: воронки, павшие, подбитые танки. Перерисовываются только при изменениях.
+	var c := decals
+	var crater: Color = theme["crater"]
+	var ground: Color = theme["ground"]
+	for cr in craters:
+		c.draw_circle(cr["pos"], float(cr["r"]) + 4.0, ground.darkened(0.15))
+		c.draw_circle(cr["pos"], cr["r"], crater)
 	for s in soldiers:
-		if not s["alive"] and view.has_point(s["pos"]):
-			_draw_dead(s)
+		if not s["alive"]:
+			var p: Vector2 = s["pos"]
+			c.draw_set_transform(p, float(s["ang"]) + 1.3, Vector2.ONE)
+			c.draw_rect(Rect2(-12, -6, 24, 12), COL_DEAD)
+			c.draw_circle(Vector2(13, 0), 6.0, COL_DEAD.darkened(0.2))
+			c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	for t in tanks:
-		if not t["alive"] and view.has_point(t["pos"]):
-			_draw_tank(t, true)
+		if not t["alive"]:
+			_draw_tank_on(c, t, true)
+
+
+func _draw() -> void:
+	if not in_battle:
+		return
+	var view := get_view_rect().grow(160.0)
 	for t in tanks:
 		if t["alive"] and view.has_point(t["pos"]):
-			_draw_tank(t, false)
+			_draw_tank_on(self, t, false)
 	for s in soldiers:
 		if s["alive"] and view.has_point(s["pos"]):
 			_draw_soldier(s)
@@ -1448,13 +1690,16 @@ func _draw() -> void:
 			draw_arc(gp, 16.0, 0.0, TAU, 24, Color(1, 0.85, 0.2), 3.0)
 
 	for b in shots:
-		_draw_shot(b)
+		if view.has_point(b["pos"]):
+			_draw_shot(b)
 	for f in flashes:
 		draw_circle(f["pos"], f["r"], Color(1.0, 0.85, 0.3, 0.9))
 
+	# Горящие подбитые танки.
 	for t in tanks:
 		if not t["alive"] and view.has_point(t["pos"]):
 			var p: Vector2 = t["pos"]
+			draw_circle(p, 7.0 + sin(t_total * 9.0 + float(t["id"])) * 2.0, Color(1.0, 0.5, 0.1, 0.8))
 			for i in 3:
 				var k := fmod(t_total * 0.5 + i / 3.0, 1.0)
 				draw_circle(p + Vector2(10.0 * k, -40.0 * k), 10.0 + 18.0 * k, Color(0.25, 0.25, 0.25, 0.45 * (1.0 - k)))
@@ -1472,38 +1717,69 @@ func _draw() -> void:
 			var dy := 56.0 if u["tank"] else 30.0
 			_draw_label(p + Vector2(0, -dy), u["hero"])
 
+	if float(grad_cd[0]) > 0.0:
+		var lp: Vector2 = LAUNCHER_POS[0]
+		_draw_bar(lp + Vector2(0, -34), 1.0 - float(grad_cd[0]) / grad_reload(), 70.0, Color(0.4, 0.7, 1.0))
 
-func _draw_trench(x: float, team: int) -> void:
+	_draw_weather()
+
+
+func _draw_weather() -> void:
+	var weather: String = theme["weather"]
+	if weather == "":
+		return
+	var v := get_view_rect()
+	var w := v.size.x
+	var h := v.size.y
+	if weather == "rain":
+		draw_rect(v, Color(0.08, 0.10, 0.16, 0.18))
+		var col := Color(0.75, 0.8, 0.9, 0.35)
+		var lw := 1.5 / cam.zoom.x
+		for i in 150:
+			var x := fmod(i * 97.31 + t_total * 80.0, w)
+			var y := fmod(i * 53.77 + t_total * 900.0, h)
+			var p := v.position + Vector2(x, y)
+			draw_line(p, p + Vector2(-7, 22) / cam.zoom.x, col, lw)
+	elif weather == "snow":
+		var sz := 4.0 / cam.zoom.x
+		for i in 170:
+			var x := fmod(i * 97.31 + sin(t_total * 0.8 + i) * 20.0 + t_total * 18.0 + 1000.0, w)
+			var y := fmod(i * 61.13 + t_total * 70.0, h)
+			draw_rect(Rect2(v.position + Vector2(x, y), Vector2(sz, sz)), Color(1, 1, 1, 0.8))
+
+
+func _draw_trench(c: CanvasItem, x: float, team: int) -> void:
 	var rect := Rect2(x - TRENCH_WIDTH / 2.0, TRENCH_TOP - 20.0, TRENCH_WIDTH, TRENCH_BOTTOM - TRENCH_TOP + 40.0)
-	draw_rect(rect.grow(6.0), COL_TRENCH_EDGE)
-	draw_rect(rect, COL_TRENCH)
+	var trench: Color = theme["trench"]
+	var edge: Color = theme["edge"]
+	var sand: Color = theme["sand"]
+	c.draw_rect(rect.grow(6.0), edge)
+	c.draw_rect(rect, trench)
 	var front := x + (TRENCH_WIDTH / 2.0 + 8.0) * (1.0 if team == 0 else -1.0)
 	var y := rect.position.y
 	while y < rect.end.y:
-		draw_circle(Vector2(front, y), 8.0, COL_SANDBAG)
-		draw_arc(Vector2(front, y), 8.0, 0.0, TAU, 12, COL_SANDBAG.darkened(0.25), 1.0)
+		c.draw_circle(Vector2(front, y), 8.0, sand)
+		c.draw_arc(Vector2(front, y), 8.0, 0.0, TAU, 12, sand.darkened(0.25), 1.0)
 		y += 15.0
 
 
-func _draw_launcher(pos: Vector2, team: int) -> void:
+func _draw_launcher(c: CanvasItem, pos: Vector2, team: int) -> void:
 	var a := 0.0 if team == 0 else PI
-	draw_set_transform(pos, a, Vector2.ONE)
-	draw_rect(Rect2(-47, -23, 98, 46), Color(0, 0, 0, 0.25))
+	c.draw_set_transform(pos, a, Vector2.ONE)
+	c.draw_rect(Rect2(-47, -23, 98, 46), Color(0, 0, 0, 0.25))
 	for wx in [-34.0, -18.0, 14.0, 34.0]:
 		var xx := float(wx)
-		draw_rect(Rect2(xx - 6.0, -22.0, 12.0, 6.0), COL_TRACK)
-		draw_rect(Rect2(xx - 6.0, 16.0, 12.0, 6.0), COL_TRACK)
-	draw_rect(Rect2(-44, -17, 66, 34), COL_TANK)
-	draw_rect(Rect2(24, -16, 22, 32), COL_TANK_LIGHT)
-	draw_rect(Rect2(38, -13, 6, 26), Color(0.55, 0.65, 0.7))
-	draw_rect(Rect2(-40, -14, 56, 28), COL_TANK_DARK)
+		c.draw_rect(Rect2(xx - 6.0, -22.0, 12.0, 6.0), COL_TRACK)
+		c.draw_rect(Rect2(xx - 6.0, 16.0, 12.0, 6.0), COL_TRACK)
+	c.draw_rect(Rect2(-44, -17, 66, 34), COL_TANK)
+	c.draw_rect(Rect2(24, -16, 22, 32), COL_TANK_LIGHT)
+	c.draw_rect(Rect2(38, -13, 6, 26), Color(0.55, 0.65, 0.7))
+	c.draw_rect(Rect2(-40, -14, 56, 28), COL_TANK_DARK)
 	for i in 6:
 		for j in 3:
-			draw_circle(Vector2(-35 + i * 9.5, -8 + j * 8), 3.2, COL_TRACK)
-	draw_rect(Rect2(26, -4, 4, 8), COL_TEAM[team])
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	if team == 0 and float(grad_cd[0]) > 0.0:
-		_draw_bar(pos + Vector2(0, -34), 1.0 - float(grad_cd[0]) / grad_reload(), 70.0, Color(0.4, 0.7, 1.0))
+			c.draw_circle(Vector2(-35 + i * 9.5, -8 + j * 8), 3.2, COL_TRACK)
+	c.draw_rect(Rect2(26, -4, 4, 8), COL_TEAM[team])
+	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_soldier(s: Dictionary) -> void:
@@ -1545,54 +1821,78 @@ func _draw_soldier(s: Dictionary) -> void:
 	_draw_hp(p + Vector2(0, -20), s, 26.0)
 
 
-func _draw_dead(s: Dictionary) -> void:
-	var p: Vector2 = s["pos"]
-	draw_set_transform(p, float(s["ang"]) + 1.3, Vector2.ONE)
-	draw_rect(Rect2(-12, -6, 24, 12), COL_DEAD)
-	draw_circle(Vector2(13, 0), 6.0, COL_DEAD.darkened(0.2))
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-
-func _draw_tank(t: Dictionary, wreck: bool) -> void:
+func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:
+	# Танк в стиле «Измаил: Последний рубеж»: гусеницы с траками, корпус с полками
+	# и решётками моторного отсека, круглая башня с блоками защиты и длинным стволом.
 	var pos: Vector2 = t["pos"]
 	var team: int = t["team"]
-	var body := COL_WRECK if wreck else COL_TANK
-	var light := COL_WRECK.lightened(0.05) if wreck else COL_TANK_LIGHT
-	var dark := COL_WRECK.darkened(0.2) if wreck else COL_TANK_DARK
-	draw_set_transform(pos, float(t["ang"]), Vector2.ONE)
-	draw_rect(Rect2(-36, -26, 76, 56), Color(0, 0, 0, 0.25))
-	for ty in [-28.0, 16.0]:
-		var yy := float(ty)
-		draw_rect(Rect2(-40.0, yy, 80.0, 12.0), COL_TRACK)
-		var x := -38.0
-		while x < 40.0:
-			draw_line(Vector2(x, yy), Vector2(x, yy + 12.0), Color(0.3, 0.3, 0.27), 1.5)
-			x += 6.0
-	draw_rect(Rect2(-36, -17, 72, 34), body)
-	draw_rect(Rect2(24, -17, 12, 34), light)
+	var ang := float(t["ang"])
+	var L := 108.0
+	var W := 62.0
+	var body := Color(0.34, 0.39, 0.25) if team == 0 else Color(0.36, 0.36, 0.30)
+	if wreck:
+		body = Color(0.16, 0.15, 0.14)
+	elif float(t["hurt"]) > 0.0:
+		body = body.lerp(Color.WHITE, 0.4)
+	var sc := Vector2(TANK_S, TANK_S)
+	c.draw_set_transform(pos, ang, sc)
+	c.draw_rect(Rect2(-L / 2 + 8, -W / 2 + 10, L, W), Color(0, 0, 0, 0.3))
+	var trk := fmod(float(t["trk"]), 10.0)
+	for side in [-1.0, 1.0]:
+		var sd: float = side
+		var ty := (W / 2 - 9) * sd
+		c.draw_rect(Rect2(-L / 2 - 2, ty - 9, L + 4, 18), Color(0.13, 0.13, 0.12))
+		var x := -L / 2 - 2 + trk
+		while x < L / 2 + 2:
+			c.draw_line(Vector2(x, ty - 9), Vector2(x, ty + 9), Color(0.28, 0.28, 0.26), 2.5)
+			x += 10.0
+	c.draw_colored_polygon(tank_hull, body)
+	c.draw_polyline(_closed(tank_hull), body.darkened(0.45), 2.0)
+	c.draw_rect(Rect2(-L / 2 + 6, -W / 2 + 6, L - 20, 8), body.darkened(0.15))
+	c.draw_rect(Rect2(-L / 2 + 6, W / 2 - 14, L - 20, 8), body.darkened(0.15))
 	for i in 5:
-		draw_line(Vector2(-33 + i * 4, -12), Vector2(-33 + i * 4, 12), dark, 1.5)
-	draw_circle(Vector2(-38, -10), 4.5, dark)
-	draw_circle(Vector2(-38, 10), 4.5, dark)
+		c.draw_line(Vector2(-L / 2 + 10, -14 + i * 7), Vector2(-L / 2 + 34, -14 + i * 7), body.darkened(0.35), 2.0)
+	c.draw_circle(Vector2(-L / 2 + 14, -W / 2 + 22), 5.0, body.darkened(0.25))
+	c.draw_circle(Vector2(-L / 2 + 14, W / 2 - 22), 5.0, body.darkened(0.25))
+	c.draw_rect(Rect2(L / 2 - 22, -6, 10, 12), body.darkened(0.3))
+	# Тяжёлые вражеские танки (с 9-й миссии) — бортовые экраны.
+	if team == 1 and mission_idx >= 8 and not wreck:
+		for side in [-1.0, 1.0]:
+			var sd2: float = side
+			c.draw_rect(Rect2(-L / 2 + 2, (W / 2 - 3) * sd2 - 3, L - 4, 6), body.lightened(0.1))
+	# Башня.
+	var tur := float(t["tur"])
+	c.draw_set_transform(pos + Vector2(-4, 0).rotated(ang) * TANK_S, tur, sc)
+	var rk := float(t["recoil"]) * 8.0
+	c.draw_rect(Rect2(14 - rk, -3.5, 78, 7), body.darkened(0.25))
+	c.draw_rect(Rect2(40 - rk, -4.5, 12, 9), body.darkened(0.35))
+	c.draw_rect(Rect2(88 - rk, -4.5, 6, 9), body.darkened(0.45))
+	c.draw_colored_polygon(tank_turret, body.lightened(0.06))
+	c.draw_polyline(_closed(tank_turret), body.darkened(0.45), 2.0)
+	for i in 5:
+		var a := -0.9 + i * 0.45
+		var bp := Vector2(cos(a) * 23.0, sin(a) * 18.0)
+		c.draw_rect(Rect2(bp - Vector2(4, 4), Vector2(8, 8)), body.darkened(0.12))
+	c.draw_circle(Vector2(-6, -8), 7.0, body.darkened(0.2))
+	c.draw_circle(Vector2(-6, 9), 6.0, body.darkened(0.2))
+	c.draw_rect(Rect2(6, -12, 8, 6), Color(0.1, 0.1, 0.12))
+	c.draw_line(Vector2(-6, -8), Vector2(14, -8), Color(0.12, 0.12, 0.12), 2.5)
 	if not wreck:
-		draw_rect(Rect2(-14, -17, 4, 34), COL_TEAM[team])
-	# Усиленные вражеские танки (с 9-й миссии) — с бортовыми экранами и блоками брони.
-	if team == 1 and mission_idx >= 8:
-		for ty in [-30.0, 22.0]:
-			draw_rect(Rect2(-36.0, float(ty), 72.0, 8.0), light)
-		for i in 4:
-			draw_rect(Rect2(26, -15 + i * 8, 7, 6), dark)
-	draw_set_transform(pos, float(t["tur"]), Vector2.ONE)
-	draw_line(Vector2(12, 0), Vector2(64, 0), dark, 6.0)
-	draw_rect(Rect2(60, -4.5, 8, 9), dark)
-	draw_rect(Rect2(-22, -12, 14, 24), light)
-	draw_circle(Vector2.ZERO, 17.0, light)
-	draw_arc(Vector2.ZERO, 17.0, 0.0, TAU, 24, dark, 1.5)
-	draw_circle(Vector2(-4, 7), 5.0, dark)
-	draw_line(Vector2(-4, 7), Vector2(10, 7), COL_GUN, 2.0)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	if not wreck:
-		_draw_hp(pos + Vector2(0, -42), t, 60.0)
+		var stripe := Color(1.0, 0.85, 0.1) if team == 0 else Color(0.9, 0.15, 0.1)
+		c.draw_line(Vector2(-18, -16), Vector2(-18, 16), stripe, 3.0)
+	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if wreck:
+		return
+	var k := float(t["hp"]) / float(t["max_hp"])
+	if k < 0.4:
+		var back := pos + Vector2.from_angle(ang) * (-L / 2 * TANK_S)
+		for i in 3:
+			c.draw_circle(back + Vector2(-i * 6.0, sin(t_total * 3.0 + i) * 4.0 - i * 6.0), 7.0 + i * 2.0, Color(0.2, 0.2, 0.2, 0.35 - i * 0.08))
+	if k < 0.999:
+		var col := Color(0.3, 0.9, 0.3) if k > 0.4 else Color(0.95, 0.3, 0.2)
+		var r := Rect2(pos + Vector2(-30.0, -44.5), Vector2(60.0, 5.0))
+		c.draw_rect(r, Color(0, 0, 0, 0.6))
+		c.draw_rect(Rect2(r.position, Vector2(60.0 * clampf(k, 0.0, 1.0), 5.0)), col)
 
 
 func _draw_shot(b: Dictionary) -> void:

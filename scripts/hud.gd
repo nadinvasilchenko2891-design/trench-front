@@ -11,10 +11,20 @@ var buttons: Dictionary = {}
 var bar: HBoxContainer
 var cmd_btn: Button
 var end_box: HBoxContainer
+var mm_bg: Control  # мини-карта: местность (рисуется редко)
+var mm_units: Control  # мини-карта: бойцы и танки (каждый кадр)
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mm_bg = Control.new()
+	mm_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mm_bg.draw.connect(_draw_mm_bg)
+	add_child(mm_bg)
+	mm_units = Control.new()
+	mm_units.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mm_units.draw.connect(_draw_mm_units)
+	add_child(mm_units)
 	bar = HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 10)
 	add_child(bar)
@@ -58,9 +68,23 @@ func _add_button(id: String, text: String, action: Callable) -> void:
 	buttons[id] = b
 
 
+func terrain_changed() -> void:
+	mm_bg.queue_redraw()
+
+
 func _process(_delta: float) -> void:
+	var new_size := get_viewport_rect().size
+	if new_size != size:
+		size = new_size
+		mm_bg.queue_redraw()
 	position = Vector2.ZERO
-	size = get_viewport_rect().size
+	var mr := minimap_rect()
+	mm_bg.position = mr.position
+	mm_bg.size = mr.size
+	mm_units.position = mr.position
+	mm_units.size = mr.size
+	if visible:
+		mm_units.queue_redraw()
 	var fighting: bool = main.winner == -1
 	var driving: bool = main.drive
 	bar.visible = fighting and not driving
@@ -130,7 +154,7 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	# Верхняя полоса со счётом.
 	draw_rect(Rect2(0, 0, size.x, 64), Color(0, 0, 0, 0.45))
-	var title := "Миссия %d: %s" % [main.mission_idx + 1, main.cfg.get("name", "")]
+	var title := "Миссия %d: %s — %s" % [main.mission_idx + 1, main.cfg.get("name", ""), main.theme["name"]]
 	draw_string(font, Vector2(0, 42), title, HORIZONTAL_ALIGNMENT_CENTER, size.x, 26, Color.WHITE)
 	var ours := "Наши: %d бойцов, %d танков" % [main.count_alive(0, false), main.count_alive(0, true)]
 	var theirs := "Враги: %d бойцов, %d танков" % [main.count_alive(1, false), main.count_alive(1, true)]
@@ -149,7 +173,7 @@ func _draw() -> void:
 		if main.drive:
 			_draw_drive_controls(font)
 
-	_draw_minimap()
+	draw_rect(minimap_rect().grow(3.0), Color(0, 0, 0, 0.6))
 
 	if main.winner != -1:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.6))
@@ -176,24 +200,31 @@ func _draw_drive_controls(font: Font) -> void:
 	draw_string(font, f + Vector2(-FIRE_R, 10), "ОГОНЬ", HORIZONTAL_ALIGNMENT_CENTER, FIRE_R * 2.0, 28, Color.WHITE)
 
 
-func _draw_minimap() -> void:
-	var r := minimap_rect()
+func _draw_mm_bg() -> void:
+	var r := Rect2(Vector2.ZERO, MM_SIZE)
 	var world: Vector2 = main.world_size
 	var k := r.size / world
-	draw_rect(r.grow(3.0), Color(0, 0, 0, 0.6))
-	draw_rect(r, Color(0.42, 0.33, 0.22, 0.95))
+	var ground: Color = main.theme["ground"]
+	var swamp: Color = main.theme["swamp"]
+	mm_bg.draw_rect(r, ground)
 	for b in main.swamp_blobs:
 		var bp: Vector2 = b["p"]
-		draw_circle(r.position + bp * k, float(b["r"]) * k.x, Color(0.22, 0.28, 0.18))
+		mm_bg.draw_circle(bp * k, float(b["r"]) * k.x, swamp.darkened(0.15))
+
+
+func _draw_mm_units() -> void:
+	var r := Rect2(Vector2.ZERO, MM_SIZE)
+	var world: Vector2 = main.world_size
+	var k := r.size / world
 	for u in main.units:
 		if not u["alive"]:
 			continue
-		var p: Vector2 = r.position + (u["pos"] as Vector2) * k
+		var p: Vector2 = (u["pos"] as Vector2) * k
 		var col := Color(1.0, 0.8, 0.2) if int(u["team"]) == 0 else Color(0.95, 0.25, 0.25)
 		if u["tank"]:
-			draw_rect(Rect2(p - Vector2(3, 3), Vector2(6, 6)), col)
+			mm_units.draw_rect(Rect2(p - Vector2(3, 3), Vector2(6, 6)), col)
 		else:
-			draw_rect(Rect2(p - Vector2(1, 1), Vector2(2, 2)), col)
+			mm_units.draw_rect(Rect2(p - Vector2(1, 1), Vector2(2, 2)), col)
 	var view: Rect2 = main.get_view_rect()
-	var vr := Rect2(r.position + view.position * k, view.size * k).intersection(r)
-	draw_rect(vr, Color.WHITE, false, 1.5)
+	var vr := Rect2(view.position * k, view.size * k).intersection(r)
+	mm_units.draw_rect(vr, Color.WHITE, false, 1.5)
