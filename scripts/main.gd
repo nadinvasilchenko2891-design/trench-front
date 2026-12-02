@@ -26,6 +26,7 @@ const BAZOOKA_RELOAD := 5.0
 const SOLDIER_RADIUS := 12.0
 const TANK_RADIUS := 34.0
 const SOLDIER_SPEED := 80.0
+const NAV_CELL := 50.0
 const SAVE_PATH := "user://save.json"
 const MAX_LEVEL := 5
 
@@ -82,6 +83,7 @@ var max_level := MAX_LEVEL
 var cam: Camera2D
 var hud
 var rng := RandomNumberGenerator.new()
+var astar := AStarGrid2D.new()
 var smoke := false
 var smoke_steps: Dictionary = {}
 
@@ -277,6 +279,7 @@ func _make_ground() -> void:
 				var a := r.randf_range(0, TAU)
 				reeds.append(bp + Vector2.from_angle(a) * br * r.randf_range(0.6, 0.95))
 		swamp_groups.append(group)
+	_build_nav()
 
 
 func _start_battle() -> void:
@@ -380,6 +383,11 @@ func _start_battle() -> void:
 				"state": "tank",
 				"has_goal": false,
 				"goal": Vector2.ZERO,
+				"path": PackedVector2Array(),
+				"pi": 0,
+				"manual": false,
+				"hold_t": 0.0,
+				"replan_t": 0.0,
 				"ang": a,
 				"tur": a,
 			})
@@ -660,8 +668,9 @@ func _tap_world(p: Vector2) -> void:
 				selected = t
 			return
 	if not selected.is_empty():
-		selected["goal"] = p.clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
-		selected["has_goal"] = true
+		selected["manual"] = true
+		selected["hold_t"] = 10.0
+		_plan_path(selected, p.clamp(Vector2(40, 40), WORLD - Vector2(40, 40)))
 
 
 func _player_bazooka(p: Vector2) -> void:
@@ -871,33 +880,21 @@ func _update_tanks(dt: float) -> void:
 	for t in tanks:
 		if not t["alive"]:
 			continue
-		var pos: Vector2 = t["pos"]
-		var team: int = t["team"]
-		if team == 1:
-			var near: Dictionary = _nearest_enemy(pos, 1, INF, false)
-			t["has_goal"] = false
-			if not near.is_empty():
-				var np: Vector2 = near["pos"]
-				if pos.distance_to(np) > 380.0:
-					t["goal"] = np
-					t["has_goal"] = true
 		if is_same(t, driven):
 			_update_driven(t, dt)
 			continue
+		var pos: Vector2 = t["pos"]
+		var team: int = t["team"]
+		# Приказ игрока главнее. Доехал — постоит немного и снова воюет сам.
+		if t["manual"] and not t["has_goal"]:
+			t["hold_t"] = float(t["hold_t"]) - dt
+			if float(t["hold_t"]) <= 0.0:
+				t["manual"] = false
+		if not t["manual"]:
+			_tank_ai(t, dt)
 		if t["has_goal"]:
-			var goal: Vector2 = t["goal"]
-			var d := goal - pos
-			var speed := 55.0 * (0.35 if _in_swamp(pos) else 1.0)
-			if d.length() <= speed * dt + 1.0:
-				pos = goal
-				t["has_goal"] = false
-			else:
-				var want := d.angle()
-				t["ang"] = rotate_toward(float(t["ang"]), want, 1.6 * dt)
-				if absf(angle_difference(float(t["ang"]), want)) < 0.6:
-					pos += Vector2.from_angle(float(t["ang"])) * speed * dt
-			pos = pos.clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
-			t["pos"] = pos
+			_follow_path(t, dt)
+			pos = t["pos"]
 		t["cd"] = float(t["cd"]) - dt
 		t["mg_cd"] = float(t["mg_cd"]) - dt
 		var target: Dictionary = _nearest_enemy(pos, team, 600.0, false)
@@ -915,6 +912,115 @@ func _update_tanks(dt: float) -> void:
 		if not target["tank"] and float(t["mg_cd"]) <= 0.0 and pos.distance_to(tp) < 450.0:
 			t["mg_cd"] = 0.25
 			_spawn_shot(pos, tp, team, 6.0, 0.12, 900.0, "bullet")
+
+
+func _tank_ai(t: Dictionary, dt: float) -> void:
+	# Танк сам едет к ближайшему врагу и останавливается на дистанции стрельбы.
+	var pos: Vector2 = t["pos"]
+	var near: Dictionary = _nearest_enemy(pos, int(t["team"]), INF, false)
+	if near.is_empty():
+		t["has_goal"] = false
+		return
+	var np: Vector2 = near["pos"]
+	if pos.distance_to(np) <= 380.0:
+		t["has_goal"] = false
+		return
+	t["replan_t"] = float(t["replan_t"]) - dt
+	var old_goal: Vector2 = t["goal"]
+	if not t["has_goal"] or float(t["replan_t"]) <= 0.0 or old_goal.distance_to(np) > 150.0:
+		t["replan_t"] = rng.randf_range(1.5, 2.5)
+		_plan_path(t, np)
+
+
+# ================================================================ объезд болот
+
+func _build_nav() -> void:
+	# Карта делится на клетки 50×50. Клетки в болоте (с запасом под ширину танка)
+	# закрыты, и маршрут танка прокладывается только по сухой земле.
+	astar.region = Rect2i(0, 0, int(WORLD.x / NAV_CELL), int(WORLD.y / NAV_CELL))
+	astar.cell_size = Vector2(NAV_CELL, NAV_CELL)
+	astar.offset = Vector2(NAV_CELL, NAV_CELL) * 0.5
+	astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	astar.update()
+	for x in astar.region.size.x:
+		for y in astar.region.size.y:
+			var c := (Vector2(x, y) + Vector2(0.5, 0.5)) * NAV_CELL
+			for b in swamp_blobs:
+				if c.distance_to(b["p"]) < float(b["r"]) + 38.0:
+					astar.set_point_solid(Vector2i(x, y), true)
+					break
+
+
+func _nav_cell(p: Vector2) -> Vector2i:
+	var size := astar.region.size
+	return Vector2i(clampi(int(p.x / NAV_CELL), 0, size.x - 1), clampi(int(p.y / NAV_CELL), 0, size.y - 1))
+
+
+func _free_cell(c: Vector2i) -> Vector2i:
+	if not astar.is_point_solid(c):
+		return c
+	var size := astar.region.size
+	for r in range(1, 12):
+		var best := Vector2i(-1, -1)
+		var best_d := INF
+		for dx in range(-r, r + 1):
+			for dy in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r:
+					continue
+				var n := c + Vector2i(dx, dy)
+				if n.x < 0 or n.y < 0 or n.x >= size.x or n.y >= size.y:
+					continue
+				if astar.is_point_solid(n):
+					continue
+				var d := Vector2(dx, dy).length()
+				if d < best_d:
+					best_d = d
+					best = n
+		if best.x >= 0:
+			return best
+	return c
+
+
+func _plan_path(t: Dictionary, goal: Vector2) -> void:
+	var pos: Vector2 = t["pos"]
+	var from := _free_cell(_nav_cell(pos))
+	var to_cell := _nav_cell(goal)
+	var goal_dry := not astar.is_point_solid(to_cell)
+	var to := _free_cell(to_cell)
+	var path := astar.get_point_path(from, to)
+	if path.is_empty():
+		path = PackedVector2Array([goal])
+	elif goal_dry:
+		path[path.size() - 1] = goal
+	t["goal"] = goal
+	t["path"] = path
+	t["pi"] = 1 if path.size() > 1 else 0
+	t["has_goal"] = true
+
+
+func _follow_path(t: Dictionary, dt: float) -> void:
+	var path: PackedVector2Array = t["path"]
+	var pi: int = t["pi"]
+	var pos: Vector2 = t["pos"]
+	var speed := 55.0 * (0.35 if _in_swamp(pos) else 1.0)
+	# Пропускаем точки, которые уже рядом.
+	while pi < path.size() - 1 and pos.distance_to(path[pi]) < 35.0:
+		pi += 1
+	t["pi"] = pi
+	if pi >= path.size():
+		t["has_goal"] = false
+		return
+	var wp := path[pi]
+	var d := wp - pos
+	if pi == path.size() - 1 and d.length() <= speed * dt + 1.0:
+		t["pos"] = wp
+		t["has_goal"] = false
+		return
+	var want := d.angle()
+	t["ang"] = rotate_toward(float(t["ang"]), want, 1.8 * dt)
+	if absf(angle_difference(float(t["ang"]), want)) < 0.6:
+		pos += Vector2.from_angle(float(t["ang"])) * speed * dt
+	t["pos"] = pos.clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
 
 
 func _update_driven(t: Dictionary, dt: float) -> void:
@@ -1271,7 +1377,12 @@ func _draw() -> void:
 		draw_arc(sp, 50.0, 0.0, TAU, 40, Color(1, 0.85, 0.2), 3.0)
 		if selected["has_goal"]:
 			var gp: Vector2 = selected["goal"]
-			draw_line(sp, gp, Color(1, 0.85, 0.2, 0.6), 2.0)
+			var route := PackedVector2Array([sp])
+			var path: PackedVector2Array = selected["path"]
+			for i in range(int(selected["pi"]), path.size()):
+				route.append(path[i])
+			if route.size() >= 2:
+				draw_polyline(route, Color(1, 0.85, 0.2, 0.6), 3.0)
 			draw_arc(gp, 16.0, 0.0, TAU, 24, Color(1, 0.85, 0.2), 3.0)
 
 	for b in shots:
