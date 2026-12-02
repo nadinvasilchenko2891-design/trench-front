@@ -25,6 +25,7 @@ const GRAD_ROCKETS := 12
 const BAZOOKA_RELOAD := 5.0
 const SOLDIER_RADIUS := 12.0
 const TANK_RADIUS := 34.0
+const TANK_MIN_DIST := 74.0  # ближе танки друг к другу не подъезжают
 const SOLDIER_SPEED := 80.0
 const NAV_CELL := 50.0
 const SW_CELL := 20.0
@@ -122,6 +123,18 @@ const THEMES := [
 		"reed": Color(0.34, 0.40, 0.21), "trench": Color(0.17, 0.13, 0.09), "edge": Color(0.26, 0.21, 0.14),
 		"sand": Color(0.48, 0.43, 0.32), "crater": Color(0.19, 0.16, 0.11), "obstacle": "swamp", "weather": "storm",
 		"blobs": 22, "slow": 0.45, "mud": 0.85},
+]
+# Ещё 40 миссий (5 страниц): погода идёт по кругу из всех 11 видов,
+# враги с 39-й миссии — «элита»: бойцы крепче и бьют сильнее.
+const ELITE_MISSION_NAMES := [
+	"Рассвет", "Стальная стена", "Огненный рубеж", "Танковый клин", "Северный ветер",
+	"Красная высота", "Пылающий горизонт", "Железный дождь", "Тихая переправа", "Ледяной прорыв",
+	"Чёрный лес", "Песчаный вал", "Ночные огни", "Громовой удар", "Дальний рубеж",
+	"Крепость", "Мёртвая зона", "Броневой кулак", "Последний шанс", "Удар с фланга",
+	"Окружение", "Прорыв блокады", "Высота 300", "Каменный мост", "Серая зона",
+	"Кольцо", "Танковый марш", "Огненный шквал", "Тяжёлый рассвет", "Глубокий рейд",
+	"Болотный край", "Дым над полем", "Седьмой рубеж", "Стальной дождь", "Линия фронта",
+	"Зимний штурм", "Жаркий полдень", "Тёмная ночь", "Генеральный штурм", "Великая победа",
 ]
 const BASE_THEME_COUNT := 5  # миссии 1–32 идут по кругу по первым 5 погодам
 
@@ -313,6 +326,26 @@ func _make_missions() -> void:
 			"reward": 700 + 60 * k,
 			"theme": FINAL_MISSIONS[j][1],
 		})
+	for j in ELITE_MISSION_NAMES.size():
+		var k := base_k + FINAL_MISSIONS.size() + 1 + j
+		missions.append({
+			"name": ELITE_MISSION_NAMES[j],
+			"soldiers": 50,
+			"tanks": 12,
+			"mines": mini(140, 50 + 3 * k),
+			"grad": maxf(8.0, 22.0 - k * 0.5),
+			"snipers": mini(8, 2 + k / 5),
+			"mg": mini(8, 3 + k / 5),
+			"bazookas": mini(10, 4 + k / 4),
+			"wave": 8,
+			"reward": 700 + 60 * k,
+			"theme": (missions.size()) % THEMES.size(),
+		})
+
+
+# Элитные враги с 39-й миссии: +3% здоровья и урона бойцов за каждую миссию.
+func enemy_elite_k(i: int) -> float:
+	return 1.0 + 0.03 * maxi(0, i - 37)
 
 
 # Насколько вражеские танки сильнее наших базовых: растёт с каждой миссией.
@@ -561,6 +594,11 @@ func _start_battle() -> void:
 	kinds.append("medic")
 	for i in mini(kinds.size(), pool.size()):
 		_set_kind(pool[i], kinds[i], "")
+	var elite := enemy_elite_k(mission_idx)
+	for s in enemy_list:
+		s["hp"] = float(s["hp"]) * elite
+		s["max_hp"] = float(s["max_hp"]) * elite
+		s["dmg"] = float(s["dmg"]) * elite
 
 	for team in 2:
 		var n_tanks := TANKS_PER_SIDE if team == 0 else int(cfg.get("tanks", 5))
@@ -698,6 +736,7 @@ func _process(delta: float) -> void:
 		_enemy_ai(dt)
 		_update_soldiers(dt)
 		_update_tanks(dt)
+		_separate_tanks()
 		_update_grad(dt)
 	_rebuild_grid()
 	if winner == -1:
@@ -714,10 +753,13 @@ func _process(delta: float) -> void:
 			battles += 1
 			start_mission(32)
 	# Проверка новой погоды: каждая из миссий 33–38 идёт 25 секунд, потом следующая.
+	if smoke and winner == -1 and battle_time > 20.0 and not smoke_steps.has("gap"):
+		smoke_steps["gap"] = true
+		print("SMOKE: миссия %d, самое близкое расстояние между танками %.1f (не меньше %.0f)" % [mission_idx + 1, min_tank_gap(), TANK_MIN_DIST])
 	if smoke and mission_idx >= 32 and winner == -1 and battle_time > 25.0:
 		print("SMOKE: погода «%s» ок, миссия %d" % [theme["name"], mission_idx + 1])
 		battles += 1
-		start_mission(32 + (mission_idx - 31) % 6)
+		start_mission(32 + (mission_idx - 31) % 6 if mission_idx < 37 else missions.size() - 1)
 	if message_t > 0.0:
 		message_t -= dt
 	if drive and not driven.is_empty():
@@ -1148,6 +1190,46 @@ func _update_tanks(dt: float) -> void:
 		if not target["tank"] and float(t["mg_cd"]) <= 0.0 and pos.distance_to(tp) < 450.0:
 			t["mg_cd"] = 0.25
 			_spawn_shot(pos, tp, team, 6.0, 0.12, 900.0, "bullet")
+
+
+func _separate_tanks() -> void:
+	# Танки не заезжают друг в друга: если два танка ближе TANK_MIN_DIST,
+	# их расталкивает в разные стороны. Подбитый танк — препятствие, его не двигаем.
+	var n := tanks.size()
+	for i in n:
+		var a: Dictionary = tanks[i]
+		for j in range(i + 1, n):
+			var b: Dictionary = tanks[j]
+			var a_alive: bool = a["alive"]
+			var b_alive: bool = b["alive"]
+			if not a_alive and not b_alive:
+				continue
+			var pa: Vector2 = a["pos"]
+			var pb: Vector2 = b["pos"]
+			var d := pb - pa
+			var dist := d.length()
+			if dist >= TANK_MIN_DIST:
+				continue
+			var dir := d / dist if dist > 0.01 else Vector2.from_angle(float(i))
+			var push := TANK_MIN_DIST - dist
+			if a_alive and b_alive:
+				a["pos"] = (pa - dir * push * 0.5).clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
+				b["pos"] = (pb + dir * push * 0.5).clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
+			elif a_alive:
+				a["pos"] = (pa - dir * push).clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
+			else:
+				b["pos"] = (pb + dir * push).clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
+
+
+func min_tank_gap() -> float:
+	var best := INF
+	for i in tanks.size():
+		if not tanks[i]["alive"]:
+			continue
+		for j in range(i + 1, tanks.size()):
+			if tanks[j]["alive"]:
+				best = minf(best, (tanks[i]["pos"] as Vector2).distance_to(tanks[j]["pos"]))
+	return best
 
 
 func _tank_ai(t: Dictionary, dt: float) -> void:
