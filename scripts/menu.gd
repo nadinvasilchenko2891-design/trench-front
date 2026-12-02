@@ -3,6 +3,10 @@ extends Control
 
 var main  # ссылка на главный скрипт (main.gd)
 var page := "missions"
+var mpage := 0  # страница миссий
+var upage := 0  # страница прокачки
+const MISSIONS_PER_PAGE := 8
+const UPGRADES_PER_PAGE := 5
 var root: VBoxContainer
 
 
@@ -41,6 +45,43 @@ func _button(text: String, min_size: Vector2, font_size: int = 22) -> Button:
 	b.custom_minimum_size = min_size
 	b.add_theme_font_size_override("font_size", font_size)
 	return b
+
+
+func open_current() -> void:
+	# Открыть страницу с первой непройденной миссией.
+	for i in main.missions.size():
+		if main.mission_open(i) and not main.mission_done(i):
+			mpage = i / MISSIONS_PER_PAGE
+			return
+	mpage = (main.missions.size() - 1) / MISSIONS_PER_PAGE
+
+
+func _turn(which: String, delta: int) -> void:
+	if which == "m":
+		mpage = clampi(mpage + delta, 0, _pages(main.missions.size(), MISSIONS_PER_PAGE) - 1)
+	else:
+		upage = clampi(upage + delta, 0, _pages(main.upgrades.size(), UPGRADES_PER_PAGE) - 1)
+	rebuild()
+
+
+func _pages(count: int, per_page: int) -> int:
+	return maxi(1, (count + per_page - 1) / per_page)
+
+
+func _pager(which: String, current: int, total: int) -> void:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 24)
+	root.add_child(row)
+	var back := _button("<  НАЗАД", Vector2(220, 64), 22)
+	back.disabled = current <= 0
+	back.pressed.connect(_turn.bind(which, -1))
+	row.add_child(back)
+	row.add_child(_label("Страница %d из %d" % [current + 1, total], 24))
+	var fwd := _button("ДАЛЕЕ  >", Vector2(220, 64), 22)
+	fwd.disabled = current >= total - 1
+	fwd.pressed.connect(_turn.bind(which, 1))
+	row.add_child(fwd)
 
 
 func set_page(p: String) -> void:
@@ -91,25 +132,33 @@ func _build_missions() -> void:
 	grid.add_theme_constant_override("h_separation", 14)
 	grid.add_theme_constant_override("v_separation", 10)
 	root.add_child(grid)
-	for i in main.missions.size():
+	var total := _pages(main.missions.size(), MISSIONS_PER_PAGE)
+	mpage = clampi(mpage, 0, total - 1)
+	var first := mpage * MISSIONS_PER_PAGE
+	for i in range(first, mini(first + MISSIONS_PER_PAGE, main.missions.size())):
 		var m: Dictionary = main.missions[i]
 		var status := ""
 		if main.mission_done(i):
 			status = "  [пройдена]"
 		elif not main.mission_open(i):
 			status = "  [закрыта]"
-		var text := "%d. %s — %d монет%s" % [i + 1, m["name"], m["reward"], status]
+		var text := "%d. %s — %d монет, танков %d%s" % [i + 1, m["name"], m["reward"], m["tanks"], status]
 		var b := _button(text, Vector2(600, 72), 22)
 		b.disabled = not main.mission_open(i)
 		b.pressed.connect(Callable(main, "start_mission").bind(i))
 		grid.add_child(b)
-	var note := _label("Награда за врага: 2 монеты за бойца, 10 за танк. Повторная победа — треть награды.", 18, Color(1, 1, 1, 0.7))
+	_pager("m", mpage, total)
+	var note := _label("2 монеты за бойца, 10 за танк. Повторная победа — треть награды. Вражеские танки с каждой миссией крепче.", 18, Color(1, 1, 1, 0.7))
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(note)
 
 
 func _build_upgrades() -> void:
-	for u in main.upgrades:
+	var total := _pages(main.upgrades.size(), UPGRADES_PER_PAGE)
+	upage = clampi(upage, 0, total - 1)
+	var first := upage * UPGRADES_PER_PAGE
+	for ui in range(first, mini(first + UPGRADES_PER_PAGE, main.upgrades.size())):
+		var u: Dictionary = main.upgrades[ui]
 		var id: String = u["id"]
 		var lvl: int = main.level(id)
 		var row := HBoxContainer.new()
@@ -125,3 +174,4 @@ func _build_upgrades() -> void:
 		b.disabled = lvl >= main.max_level or main.coins() < main.upgrade_cost(id)
 		b.pressed.connect(_buy.bind(id))
 		row.add_child(b)
+	_pager("u", upage, total)
