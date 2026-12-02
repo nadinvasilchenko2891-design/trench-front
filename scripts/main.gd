@@ -96,6 +96,38 @@ const THEMES := [
 		"reed": Color(0.36, 0.42, 0.22), "trench": Color(0.18, 0.14, 0.10), "edge": Color(0.27, 0.22, 0.15),
 		"sand": Color(0.50, 0.45, 0.34), "crater": Color(0.20, 0.17, 0.12), "obstacle": "swamp", "weather": "rain",
 		"blobs": 22, "slow": 0.45, "mud": 0.85},
+	# Новая погода для миссий 33–38. range_k — насколько ближе видят бойцы и танки.
+	{"name": "Туман", "ground": Color(0.40, 0.37, 0.30), "swamp": Color(0.27, 0.31, 0.22), "water": Color(0.24, 0.29, 0.27),
+		"reed": Color(0.45, 0.50, 0.30), "trench": Color(0.22, 0.17, 0.12), "edge": Color(0.34, 0.28, 0.20),
+		"sand": Color(0.60, 0.56, 0.44), "crater": Color(0.27, 0.23, 0.17), "obstacle": "swamp", "weather": "fog",
+		"blobs": 18, "slow": 0.45, "mud": 1.0, "range_k": 0.7},
+	{"name": "Ночь", "ground": Color(0.34, 0.29, 0.22), "swamp": Color(0.22, 0.27, 0.17), "water": Color(0.15, 0.20, 0.24),
+		"reed": Color(0.38, 0.44, 0.24), "trench": Color(0.18, 0.13, 0.09), "edge": Color(0.30, 0.24, 0.16),
+		"sand": Color(0.55, 0.50, 0.38), "crater": Color(0.22, 0.18, 0.13), "obstacle": "swamp", "weather": "night",
+		"blobs": 16, "slow": 0.45, "mud": 1.0, "range_k": 0.8},
+	{"name": "Осень", "ground": Color(0.50, 0.37, 0.21), "swamp": Color(0.42, 0.30, 0.14), "water": Color(0.30, 0.28, 0.20),
+		"reed": Color(0.75, 0.48, 0.15), "trench": Color(0.26, 0.18, 0.10), "edge": Color(0.45, 0.32, 0.16),
+		"sand": Color(0.66, 0.55, 0.38), "crater": Color(0.30, 0.22, 0.13), "obstacle": "forest", "weather": "leaves",
+		"blobs": 18, "slow": 0.55, "mud": 1.0,
+		"tree": [Color(0.50, 0.25, 0.06), Color(0.78, 0.42, 0.10), Color(0.93, 0.66, 0.20)]},
+	{"name": "Метель", "ground": Color(0.90, 0.92, 0.95), "swamp": Color(0.74, 0.84, 0.92), "water": Color(0.65, 0.79, 0.90),
+		"reed": Color(0.55, 0.52, 0.42), "trench": Color(0.45, 0.43, 0.42), "edge": Color(0.97, 0.98, 1.0),
+		"sand": Color(0.82, 0.82, 0.80), "crater": Color(0.55, 0.53, 0.50), "obstacle": "ice", "weather": "blizzard",
+		"blobs": 16, "slow": 0.5, "mud": 0.8, "range_k": 0.75},
+	{"name": "Песчаная буря", "ground": Color(0.82, 0.68, 0.44), "swamp": Color(0.72, 0.57, 0.35), "water": Color(0.64, 0.50, 0.30),
+		"reed": Color(0.42, 0.45, 0.24), "trench": Color(0.55, 0.42, 0.24), "edge": Color(0.75, 0.61, 0.39),
+		"sand": Color(0.90, 0.82, 0.60), "crater": Color(0.60, 0.48, 0.30), "obstacle": "quicksand", "weather": "sandstorm",
+		"blobs": 14, "slow": 0.4, "mud": 0.9, "range_k": 0.75},
+	{"name": "Гроза", "ground": Color(0.30, 0.26, 0.19), "swamp": Color(0.21, 0.25, 0.17), "water": Color(0.24, 0.30, 0.33),
+		"reed": Color(0.34, 0.40, 0.21), "trench": Color(0.17, 0.13, 0.09), "edge": Color(0.26, 0.21, 0.14),
+		"sand": Color(0.48, 0.43, 0.32), "crater": Color(0.19, 0.16, 0.11), "obstacle": "swamp", "weather": "storm",
+		"blobs": 22, "slow": 0.45, "mud": 0.85},
+]
+const BASE_THEME_COUNT := 5  # миссии 1–32 идут по кругу по первым 5 погодам
+
+const FINAL_MISSIONS := [
+	["Туманное утро", 5], ["Ночная вылазка", 6], ["Листопад", 7],
+	["Метель", 8], ["Песчаная буря", 9], ["Гроза над фронтом", 10],
 ]
 
 const COL_GROUND := Color(0.42, 0.33, 0.22)
@@ -263,7 +295,24 @@ func _make_missions() -> void:
 			"reward": 700 + 60 * k,
 		})
 	for i in missions.size():
-		missions[i]["theme"] = i % THEMES.size()
+		missions[i]["theme"] = i % BASE_THEME_COUNT
+	# Ещё 6 миссий, у каждой своя новая погода.
+	var base_k := EXTRA_MISSION_NAMES.size()
+	for j in FINAL_MISSIONS.size():
+		var k := base_k + 1 + j
+		missions.append({
+			"name": FINAL_MISSIONS[j][0],
+			"soldiers": 50,
+			"tanks": 12,
+			"mines": mini(130, 50 + 3 * k),
+			"grad": maxf(9.0, 22.0 - k * 0.5),
+			"snipers": 2 + k / 5,
+			"mg": 3 + k / 5,
+			"bazookas": 4 + k / 4,
+			"wave": 8,
+			"reward": 700 + 60 * k,
+			"theme": FINAL_MISSIONS[j][1],
+		})
 
 
 # Насколько вражеские танки сильнее наших базовых: растёт с каждой миссией.
@@ -551,6 +600,9 @@ func _start_battle() -> void:
 	var sasha_k := tank_hp_k * (1.0 + 0.25 * level("sasha"))
 	sasha["hp"] = 450.0 * sasha_k
 	sasha["max_hp"] = 450.0 * sasha_k
+	var rk := float(theme.get("range_k", 1.0))
+	for s in soldiers:
+		s["range"] = float(s["range"]) * rk
 	units = soldiers + tanks
 	for i in units.size():
 		units[i]["id"] = i
@@ -660,7 +712,12 @@ func _process(delta: float) -> void:
 		end_timer += dt
 		if smoke and end_timer > 3.0:
 			battles += 1
-			start_mission((battles * 7) % missions.size())
+			start_mission(32)
+	# Проверка новой погоды: каждая из миссий 33–38 идёт 25 секунд, потом следующая.
+	if smoke and mission_idx >= 32 and winner == -1 and battle_time > 25.0:
+		print("SMOKE: погода «%s» ок, миссия %d" % [theme["name"], mission_idx + 1])
+		battles += 1
+		start_mission(32 + (mission_idx - 31) % 6)
 	if message_t > 0.0:
 		message_t -= dt
 	if drive and not driven.is_empty():
@@ -1075,7 +1132,7 @@ func _update_tanks(dt: float) -> void:
 		t["mg_cd"] = float(t["mg_cd"]) - dt
 		t["recoil"] = maxf(0.0, float(t["recoil"]) - dt * 4.0)
 		t["hurt"] = maxf(0.0, float(t["hurt"]) - dt)
-		var target: Dictionary = _cached(t, "tgt", 600.0, false, dt)
+		var target: Dictionary = _cached(t, "tgt", 600.0 * float(theme.get("range_k", 1.0)), false, dt)
 		if target.is_empty():
 			continue
 		var tp: Vector2 = target["pos"]
@@ -1228,7 +1285,7 @@ func _update_driven(t: Dictionary, dt: float) -> void:
 		aim = aim_point
 		has_aim = true
 	else:
-		var target: Dictionary = _cached(t, "tgt", 650.0, false, dt)
+		var target: Dictionary = _cached(t, "tgt", 650.0 * float(theme.get("range_k", 1.0)), false, dt)
 		if not target.is_empty():
 			aim = target["pos"]
 			has_aim = true
@@ -1631,13 +1688,14 @@ func _draw_bg() -> void:
 		c.draw_line(p, p + Vector2(-3, -10), reed, 2.0)
 		c.draw_line(p, p + Vector2(2, -12), reed, 2.0)
 		c.draw_line(p, p + Vector2(5, -8), reed, 2.0)
+	var tree_cols: Array = theme.get("tree", [Color(0.13, 0.30, 0.12), Color(0.20, 0.40, 0.17), Color(0.30, 0.52, 0.25)])
 	for t in trees:
 		var tp: Vector2 = t["p"]
 		var tr: float = t["r"]
 		c.draw_circle(tp + Vector2(6, 8), tr, Color(0, 0, 0, 0.25))
-		c.draw_circle(tp, tr, Color(0.13, 0.30, 0.12))
-		c.draw_circle(tp + Vector2(-tr * 0.25, -tr * 0.25), tr * 0.6, Color(0.20, 0.40, 0.17))
-		c.draw_circle(tp + Vector2(-tr * 0.35, -tr * 0.35), tr * 0.25, Color(0.30, 0.52, 0.25))
+		c.draw_circle(tp, tr, tree_cols[0])
+		c.draw_circle(tp + Vector2(-tr * 0.25, -tr * 0.25), tr * 0.6, tree_cols[1])
+		c.draw_circle(tp + Vector2(-tr * 0.35, -tr * 0.35), tr * 0.25, tree_cols[2])
 	for team in 2:
 		for x in TRENCHES[team]:
 			_draw_trench(c, x, team)
@@ -1689,6 +1747,8 @@ func _draw() -> void:
 				draw_polyline(route, Color(1, 0.85, 0.2, 0.6), 3.0)
 			draw_arc(gp, 16.0, 0.0, TAU, 24, Color(1, 0.85, 0.2), 3.0)
 
+	_draw_weather_tint()
+
 	for b in shots:
 		if view.has_point(b["pos"]):
 			_draw_shot(b)
@@ -1724,6 +1784,32 @@ func _draw() -> void:
 	_draw_weather()
 
 
+func _draw_weather_tint() -> void:
+	# Затемнение/дымка рисуется под выстрелами и взрывами, чтобы вспышки было видно.
+	var weather: String = theme["weather"]
+	var v := get_view_rect().grow(20.0)
+	match weather:
+		"rain":
+			draw_rect(v, Color(0.08, 0.10, 0.16, 0.18))
+		"storm":
+			draw_rect(v, Color(0.05, 0.06, 0.12, 0.30))
+		"night":
+			draw_rect(v, Color(0.02, 0.03, 0.10, 0.55))
+			# Свет фар наших танков.
+			for t in tanks:
+				if t["alive"] and int(t["team"]) == 0 and v.has_point(t["pos"]):
+					var p: Vector2 = t["pos"]
+					var f := p + Vector2.from_angle(float(t["ang"])) * 90.0
+					draw_circle(f, 70.0, Color(1.0, 0.95, 0.7, 0.10))
+					draw_circle(f, 40.0, Color(1.0, 0.95, 0.7, 0.10))
+		"fog":
+			draw_rect(v, Color(0.75, 0.77, 0.78, 0.30))
+		"blizzard":
+			draw_rect(v, Color(0.92, 0.95, 1.0, 0.22))
+		"sandstorm":
+			draw_rect(v, Color(0.80, 0.62, 0.35, 0.30))
+
+
 func _draw_weather() -> void:
 	var weather: String = theme["weather"]
 	if weather == "":
@@ -1731,21 +1817,52 @@ func _draw_weather() -> void:
 	var v := get_view_rect()
 	var w := v.size.x
 	var h := v.size.y
-	if weather == "rain":
-		draw_rect(v, Color(0.08, 0.10, 0.16, 0.18))
+	var z := cam.zoom.x
+	if weather == "rain" or weather == "storm":
 		var col := Color(0.75, 0.8, 0.9, 0.35)
-		var lw := 1.5 / cam.zoom.x
-		for i in 150:
+		var n := 150 if weather == "rain" else 200
+		for i in n:
 			var x := fmod(i * 97.31 + t_total * 80.0, w)
 			var y := fmod(i * 53.77 + t_total * 900.0, h)
 			var p := v.position + Vector2(x, y)
-			draw_line(p, p + Vector2(-7, 22) / cam.zoom.x, col, lw)
-	elif weather == "snow":
-		var sz := 4.0 / cam.zoom.x
-		for i in 170:
-			var x := fmod(i * 97.31 + sin(t_total * 0.8 + i) * 20.0 + t_total * 18.0 + 1000.0, w)
-			var y := fmod(i * 61.13 + t_total * 70.0, h)
+			draw_line(p, p + Vector2(-7, 22) / z, col, 1.5 / z)
+		if weather == "storm":
+			# Молния: короткие вспышки на весь экран раз в несколько секунд.
+			var ph := fmod(t_total, 6.3)
+			if ph < 0.10 or (ph > 0.22 and ph < 0.30):
+				draw_rect(v, Color(0.9, 0.92, 1.0, 0.45))
+	elif weather == "snow" or weather == "blizzard":
+		var sz := 4.0 / z
+		var n := 170 if weather == "snow" else 300
+		var wind := 18.0 if weather == "snow" else 260.0
+		var fall := 70.0 if weather == "snow" else 160.0
+		for i in n:
+			var x := fmod(i * 97.31 + sin(t_total * 0.8 + i) * 20.0 + t_total * wind + 1000.0, w)
+			var y := fmod(i * 61.13 + t_total * fall, h)
 			draw_rect(Rect2(v.position + Vector2(x, y), Vector2(sz, sz)), Color(1, 1, 1, 0.8))
+	elif weather == "leaves":
+		var cols := [Color(0.85, 0.45, 0.10, 0.9), Color(0.95, 0.70, 0.20, 0.9), Color(0.70, 0.22, 0.08, 0.9)]
+		var sz := 7.0 / z
+		for i in 60:
+			var x := fmod(i * 97.31 + sin(t_total * 1.3 + i) * 40.0 + t_total * 35.0 + 1000.0, w)
+			var y := fmod(i * 61.13 + t_total * 45.0, h)
+			var p := v.position + Vector2(x, y)
+			draw_set_transform(p, t_total * 2.0 + i, Vector2.ONE)
+			draw_rect(Rect2(-sz / 2.0, -sz / 4.0, sz, sz / 2.0), cols[i % 3])
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	elif weather == "fog":
+		# Плывущие клубы тумана.
+		for i in 14:
+			var x := fmod(i * 331.7 + t_total * 25.0, w + 600.0) - 300.0
+			var y := fmod(i * 173.3, h)
+			draw_circle(v.position + Vector2(x, y), (180.0 + (i % 4) * 60.0) / z, Color(0.85, 0.87, 0.88, 0.12))
+	elif weather == "sandstorm":
+		var col := Color(0.92, 0.78, 0.50, 0.45)
+		for i in 160:
+			var x := fmod(i * 97.31 + t_total * 520.0, w)
+			var y := fmod(i * 53.77 + sin(t_total + i) * 10.0, h)
+			var p := v.position + Vector2(x, y)
+			draw_line(p, p + Vector2(28, 3) / z, col, 2.0 / z)
 
 
 func _draw_trench(c: CanvasItem, x: float, team: int) -> void:
