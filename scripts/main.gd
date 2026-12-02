@@ -8,12 +8,13 @@ extends Node2D
 ##   • «РАКЕТЫ» — залп ракетной установки (12 ракет) по выбранной точке.
 ## На нейтральной полосе спрятаны мины: кто наступит — взрыв.
 ## Карту двигают пальцем, масштаб — щипком двумя пальцами.
+## Сашей (танкист) можно управлять напрямую: джойстик и кнопка ОГОНЬ.
+## Миссии дают монеты, за монеты покупается прокачка (сохраняется в телефоне).
 ## Всё рисуется кодом, картинки не нужны.
 
 const WORLD := Vector2(3600, 2000)
 const SOLDIERS_PER_TRENCH := 10
 const TANKS_PER_SIDE := 5
-const MINE_COUNT := 45
 const TRENCHES := [[300.0, 450.0], [3300.0, 3150.0]]  # [наши], [враги]
 const TRENCH_TOP := 300.0
 const TRENCH_BOTTOM := 1700.0
@@ -24,6 +25,31 @@ const GRAD_ROCKETS := 12
 const BAZOOKA_RELOAD := 5.0
 const SOLDIER_RADIUS := 12.0
 const TANK_RADIUS := 34.0
+const SOLDIER_SPEED := 80.0
+const SAVE_PATH := "user://save.json"
+const MAX_LEVEL := 5
+
+# Миссии: сколько у врага бойцов и танков, сколько мин, есть ли у врага
+# ракетная установка (grad — перезарядка в секундах, 0 — нет), награда в монетах.
+const MISSIONS := [
+	{"name": "Первый бой", "soldiers": 10, "tanks": 1, "mines": 15, "grad": 0.0, "snipers": 0, "mg": 0, "bazookas": 1, "wave": 2, "reward": 150},
+	{"name": "Болотная засада", "soldiers": 16, "tanks": 2, "mines": 25, "grad": 0.0, "snipers": 1, "mg": 1, "bazookas": 2, "wave": 3, "reward": 200},
+	{"name": "Танковый прорыв", "soldiers": 12, "tanks": 5, "mines": 30, "grad": 0.0, "snipers": 1, "mg": 1, "bazookas": 2, "wave": 3, "reward": 250},
+	{"name": "Минное поле", "soldiers": 20, "tanks": 3, "mines": 80, "grad": 40.0, "snipers": 1, "mg": 1, "bazookas": 3, "wave": 3, "reward": 300},
+	{"name": "Снайперская дуэль", "soldiers": 20, "tanks": 3, "mines": 45, "grad": 35.0, "snipers": 4, "mg": 1, "bazookas": 3, "wave": 3, "reward": 350},
+	{"name": "Огненный вал", "soldiers": 20, "tanks": 5, "mines": 45, "grad": 22.0, "snipers": 1, "mg": 2, "bazookas": 3, "wave": 4, "reward": 400},
+	{"name": "Последний окоп", "soldiers": 30, "tanks": 6, "mines": 50, "grad": 25.0, "snipers": 2, "mg": 3, "bazookas": 4, "wave": 4, "reward": 500},
+	{"name": "Генеральное сражение", "soldiers": 40, "tanks": 8, "mines": 60, "grad": 18.0, "snipers": 3, "mg": 4, "bazookas": 5, "wave": 5, "reward": 700},
+]
+
+# Прокачка за монеты: цена уровня = 100 × (уровень + 1), максимум 5 уровней.
+const UPGRADES := [
+	{"id": "hp", "name": "Здоровье бойцов", "desc": "+20% за уровень"},
+	{"id": "dmg", "name": "Урон бойцов", "desc": "+15% за уровень"},
+	{"id": "tank", "name": "Броня танков", "desc": "+20% за уровень"},
+	{"id": "tank_dmg", "name": "Урон танков", "desc": "+15% за уровень"},
+	{"id": "grad", "name": "Перезарядка ракет", "desc": "−10% за уровень"},
+]
 
 const COL_GROUND := Color(0.42, 0.33, 0.22)
 const COL_SWAMP := Color(0.25, 0.30, 0.17)
@@ -49,6 +75,9 @@ const COL_TRACK := Color(0.15, 0.15, 0.13)
 const COL_WRECK := Color(0.16, 0.15, 0.13)
 
 var world_size := WORLD
+var missions := MISSIONS
+var upgrades := UPGRADES
+var max_level := MAX_LEVEL
 
 var cam: Camera2D
 var hud
@@ -89,6 +118,23 @@ var drag_moved := false
 var pinch_dist := 0.0
 var press_pos := Vector2.ZERO
 
+var menu
+var in_battle := false
+var mission_idx := 0
+var cfg: Dictionary = {}
+var save_data: Dictionary = {}
+var battle_coins := 0
+var result_text := ""
+
+# Прямое управление танком Саши.
+var drive := false
+var driven: Dictionary = {}
+var joy := Vector2.ZERO
+var joy_index := -1
+var aim_point := Vector2.ZERO
+var aim_t := 0.0
+var fire_pending := false
+
 
 func _ready() -> void:
 	smoke = "--smoke" in OS.get_cmdline_user_args()
@@ -100,8 +146,111 @@ func _ready() -> void:
 	hud = preload("res://scripts/hud.gd").new()
 	hud.main = self
 	layer.add_child(hud)
+	_load_save()
+	var menu_layer := CanvasLayer.new()
+	menu_layer.layer = 2
+	add_child(menu_layer)
+	menu = preload("res://scripts/menu.gd").new()
+	menu.main = self
+	menu_layer.add_child(menu)
 	_make_ground()
+	if smoke:
+		save_data = _new_save()
+		save_data["coins"] = 5000
+		for u in UPGRADES:
+			buy_upgrade(u["id"])
+		buy_upgrade("hp")
+		print("SMOKE: прокачка ", save_data["up"], " монет ", save_data["coins"])
+		start_mission(0)
+	else:
+		go_menu()
+
+
+# ================================================================ сохранение, меню, миссии, прокачка
+
+func _new_save() -> Dictionary:
+	var up := {}
+	for u in UPGRADES:
+		up[u["id"]] = 0
+	return {"coins": 0, "up": up, "done": {}}
+
+
+func _load_save() -> void:
+	save_data = _new_save()
+	if not FileAccess.file_exists(SAVE_PATH):
+		return
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var d = JSON.parse_string(f.get_as_text())
+	if not (d is Dictionary):
+		return
+	save_data["coins"] = int(d.get("coins", 0))
+	var up_in = d.get("up", {})
+	if up_in is Dictionary:
+		for u in UPGRADES:
+			save_data["up"][u["id"]] = clampi(int(up_in.get(u["id"], 0)), 0, MAX_LEVEL)
+	var done_in = d.get("done", {})
+	if done_in is Dictionary:
+		for k in done_in.keys():
+			save_data["done"][str(k)] = true
+
+
+func write_save() -> void:
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(save_data))
+
+
+func coins() -> int:
+	return int(save_data["coins"])
+
+
+func level(id: String) -> int:
+	return int(save_data["up"].get(id, 0))
+
+
+func upgrade_cost(id: String) -> int:
+	return 100 * (level(id) + 1)
+
+
+func buy_upgrade(id: String) -> bool:
+	if level(id) >= MAX_LEVEL or coins() < upgrade_cost(id):
+		return false
+	save_data["coins"] = coins() - upgrade_cost(id)
+	save_data["up"][id] = level(id) + 1
+	write_save()
+	return true
+
+
+func mission_done(i: int) -> bool:
+	return save_data["done"].has(str(i))
+
+
+func mission_open(i: int) -> bool:
+	return i == 0 or mission_done(i - 1)
+
+
+func start_mission(i: int) -> void:
+	mission_idx = clampi(i, 0, MISSIONS.size() - 1)
+	cfg = MISSIONS[mission_idx]
+	in_battle = true
+	menu.visible = false
+	hud.visible = true
 	_start_battle()
+
+
+func retry() -> void:
+	start_mission(mission_idx)
+
+
+func go_menu() -> void:
+	in_battle = false
+	drive = false
+	driven = {}
+	hud.visible = false
+	menu.visible = true
+	menu.rebuild()
 
 
 # ================================================================ подготовка
@@ -147,26 +296,83 @@ func _start_battle() -> void:
 	winner = -1
 	end_timer = 0.0
 	battle_time = 0.0
-	grad_cd = [0.0, 25.0]
+	battle_coins = 0
+	result_text = ""
 	enemy_wave_t = 8.0
 	mode = ""
 	selected = {}
 	message_t = 0.0
+	drive = false
+	driven = {}
+	joy = Vector2.ZERO
+	joy_index = -1
+	fire_pending = false
+	aim_t = 0.0
+	touches.clear()
+	var enemy_grad := float(cfg.get("grad", 0.0))
+	grad_cd = [0.0, enemy_grad if enemy_grad > 0.0 else INF]
 
+	var hp_k := 1.0 + 0.2 * level("hp")
+	var dmg_k := 1.0 + 0.15 * level("dmg")
+	var tank_hp_k := 1.0 + 0.2 * level("tank")
+	var tank_dmg_k := 1.0 + 0.15 * level("tank_dmg")
+
+	# Наши: 20 бойцов (по 10 в окопе) и 5 танков.
 	var step := (TRENCH_BOTTOM - TRENCH_TOP) / SOLDIERS_PER_TRENCH
+	for x in TRENCHES[0]:
+		for i in SOLDIERS_PER_TRENCH:
+			soldiers.append(_make_soldier(Vector2(x, TRENCH_TOP + step * (i + 0.5)), 0))
+	# Наши солдаты — индексы 0..19 (0..9 — окоп x=300, 10..19 — окоп x=450).
+	_set_kind(soldiers[3], "sniper", "Артём")
+	_set_kind(soldiers[14], "mg", "Максим")
+	_set_kind(soldiers[16], "medic", "Андрей")
+	for i in [6, 11, 18]:
+		_set_kind(soldiers[i], "bazooka", "")
+	for s in soldiers:
+		s["hp"] = float(s["hp"]) * hp_k
+		s["max_hp"] = float(s["max_hp"]) * hp_k
+		s["dmg"] = float(s["dmg"]) * dmg_k
+
+	# Враги: количество из миссии, делим на два окопа.
+	var n_enemy := int(cfg.get("soldiers", 20))
+	var first_half := int(ceil(n_enemy / 2.0))
+	var enemy_list: Array = []
+	for ti in 2:
+		var cnt := first_half if ti == 0 else n_enemy - first_half
+		if cnt <= 0:
+			continue
+		var x: float = TRENCHES[1][ti]
+		var st := (TRENCH_BOTTOM - TRENCH_TOP) / cnt
+		for i in cnt:
+			var s := _make_soldier(Vector2(x, TRENCH_TOP + st * (i + 0.5)), 1)
+			soldiers.append(s)
+			enemy_list.append(s)
+	var pool := enemy_list.duplicate()
+	pool.shuffle()
+	var kinds: Array = []
+	for i in int(cfg.get("snipers", 0)):
+		kinds.append("sniper")
+	for i in int(cfg.get("mg", 0)):
+		kinds.append("mg")
+	for i in int(cfg.get("bazookas", 0)):
+		kinds.append("bazooka")
+	kinds.append("medic")
+	for i in mini(kinds.size(), pool.size()):
+		_set_kind(pool[i], kinds[i], "")
+
 	for team in 2:
-		for x in TRENCHES[team]:
-			for i in SOLDIERS_PER_TRENCH:
-				soldiers.append(_make_soldier(Vector2(x, TRENCH_TOP + step * (i + 0.5)), team))
-		for i in TANKS_PER_SIDE:
+		var n_tanks := TANKS_PER_SIDE if team == 0 else int(cfg.get("tanks", 5))
+		for i in n_tanks:
 			var tx := 650.0 if team == 0 else 2950.0
 			var a := 0.0 if team == 0 else PI
+			var hp := 300.0 * (tank_hp_k if team == 0 else 1.0)
 			tanks.append({
-				"pos": Vector2(tx, 500.0 + i * 250.0),
+				"pos": Vector2(tx, TRENCH_TOP + (TRENCH_BOTTOM - TRENCH_TOP) * (i + 0.5) / n_tanks),
 				"team": team,
 				"tank": true,
-				"hp": 300.0,
-				"max_hp": 300.0,
+				"hp": hp,
+				"max_hp": hp,
+				"dmg": 65.0 * (tank_dmg_k if team == 0 else 1.0),
 				"cd": rng.randf_range(1.0, 3.0),
 				"mg_cd": 0.0,
 				"alive": true,
@@ -177,24 +383,13 @@ func _start_battle() -> void:
 				"ang": a,
 				"tur": a,
 			})
-	# Наши солдаты — индексы 0..19 (0..9 — окоп x=300, 10..19 — окоп x=450), враги — 20..39.
-	_set_kind(soldiers[3], "sniper", "Артём")
-	_set_kind(soldiers[14], "mg", "Максим")
-	_set_kind(soldiers[16], "medic", "Андрей")
-	for i in [6, 11, 18]:
-		_set_kind(soldiers[i], "bazooka", "")
-	_set_kind(soldiers[23], "sniper", "")
-	_set_kind(soldiers[34], "mg", "")
-	_set_kind(soldiers[37], "medic", "")
-	for i in [26, 29, 31]:
-		_set_kind(soldiers[i], "bazooka", "")
 	var sasha: Dictionary = tanks[2]
 	sasha["hero"] = "Саша"
-	sasha["hp"] = 450.0
-	sasha["max_hp"] = 450.0
+	sasha["hp"] = 450.0 * tank_hp_k
+	sasha["max_hp"] = 450.0 * tank_hp_k
 	units = soldiers + tanks
 
-	for i in MINE_COUNT:
+	for i in int(cfg.get("mines", 45)):
 		mines.append({
 			"pos": Vector2(rng.randf_range(800.0, 2800.0), rng.randf_range(260.0, 1740.0)),
 			"alive": true,
@@ -202,6 +397,11 @@ func _start_battle() -> void:
 
 	cam.zoom = Vector2.ONE * 0.6
 	cam.position = Vector2(1000, 1000)
+	_say("Миссия %d: %s" % [mission_idx + 1, cfg.get("name", "")])
+
+
+func grad_reload() -> float:
+	return GRAD_RELOAD * (1.0 - 0.1 * level("grad"))
 
 
 func _make_soldier(p: Vector2, team: int) -> Dictionary:
@@ -224,6 +424,13 @@ func _make_soldier(p: Vector2, team: int) -> Dictionary:
 		"rate": 1.3,
 		"spread": 0.10,
 		"ang": 0.0 if team == 0 else PI,
+		# Чтобы бойцы шли вразнобой: своя скорость, своё покачивание,
+		# своя задержка старта и своё место в цепи.
+		"spd": rng.randf_range(0.8, 1.25),
+		"phase": rng.randf_range(0.0, TAU),
+		"delay": 0.0,
+		"off": Vector2(rng.randf_range(-70.0, 70.0), rng.randf_range(-90.0, 90.0)),
+		"stop": rng.randf_range(160.0, 280.0),
 	}
 
 
@@ -253,10 +460,14 @@ func _set_kind(s: Dictionary, kind: String, hero_name: String) -> void:
 func _process(delta: float) -> void:
 	var dt := 0.05 if smoke else minf(delta, 0.05)
 	t_total += dt
+	if not in_battle:
+		queue_redraw()
+		return
 	if smoke:
 		_smoke_script()
 	if winner == -1:
 		battle_time += dt
+		aim_t -= dt
 		_enemy_ai(dt)
 		_update_soldiers(dt)
 		_update_tanks(dt)
@@ -269,9 +480,13 @@ func _process(delta: float) -> void:
 	else:
 		end_timer += dt
 		if smoke and end_timer > 3.0:
-			restart()
+			battles += 1
+			start_mission(7 if mission_idx == 0 else 0)
 	if message_t > 0.0:
 		message_t -= dt
+	if drive and not driven.is_empty():
+		var dp: Vector2 = driven["pos"]
+		cam.position = cam.position.lerp(dp, minf(1.0, 4.0 * dt))
 	_clamp_camera()
 	queue_redraw()
 	hud.queue_redraw()
@@ -281,6 +496,7 @@ func _smoke_script() -> void:
 	# Автопроверка на GitHub: нажимаем все кнопки по очереди.
 	var plan := [
 		[1.0, "tank"], [2.0, "squad"], [3.0, "grad"], [4.0, "bazooka"],
+		[5.0, "drive"], [6.0, "fire"], [7.0, "tapfire"], [9.0, "undrive"],
 		[10.0, "attack"], [14.0, "return"], [16.0, "attack"], [30.0, "grad"],
 	]
 	for p in plan:
@@ -301,6 +517,16 @@ func _smoke_script() -> void:
 			"bazooka":
 				set_mode("bazooka")
 				_tap_world(Vector2(2500, 1000))
+			"drive":
+				toggle_drive()
+				joy = Vector2(0.9, -0.3)
+			"fire":
+				sasha_fire()
+			"tapfire":
+				_tap_world(Vector2(2000, 900))
+			"undrive":
+				joy = Vector2.ZERO
+				toggle_drive()
 			"attack":
 				order_attack()
 			"return":
@@ -327,6 +553,7 @@ func order_attack() -> void:
 	for s in soldiers:
 		if s["alive"] and s["team"] == 0 and s["kind"] != "sniper":
 			s["state"] = "attack"
+			s["delay"] = rng.randf_range(0.0, 1.5)
 	_say("Пехота, в атаку!")
 
 
@@ -338,6 +565,7 @@ func order_return() -> void:
 		if s["alive"] and s["team"] == 0 and s["state"] != "trench":
 			s["goal"] = s["home"]
 			s["state"] = "return"
+			s["delay"] = rng.randf_range(0.0, 0.8)
 	_say("Все в окопы!")
 
 
@@ -348,18 +576,44 @@ func order_squad_to(p: Vector2) -> void:
 			squad.append(s)
 	var n := squad.size()
 	for i in n:
-		var g := p + Vector2(rng.randf_range(-30.0, 30.0), (i - (n - 1) / 2.0) * 34.0)
+		var g := p + Vector2(rng.randf_range(-70.0, 70.0), (i - (n - 1) / 2.0) * 38.0 + rng.randf_range(-15.0, 15.0))
 		squad[i]["goal"] = g.clamp(Vector2(30, 30), WORLD - Vector2(30, 30))
 		squad[i]["state"] = "move"
+		squad[i]["delay"] = rng.randf_range(0.0, 1.2)
 	_say("Пехота выдвигается")
 
 
-func restart() -> void:
-	battles += 1
-	_start_battle()
+func toggle_drive() -> void:
+	if winner != -1:
+		return
+	if drive:
+		drive = false
+		driven = {}
+		joy = Vector2.ZERO
+		joy_index = -1
+		_say("Командование войсками")
+		return
+	for t in tanks:
+		if t["alive"] and t["team"] == 0 and t["hero"] == "Саша":
+			drive = true
+			driven = t
+			t["has_goal"] = false
+			selected = {}
+			mode = ""
+			cam.zoom = Vector2.ONE * 0.75
+			_say("Ты ведёшь танк Саши!")
+			return
+	_say("Танк Саши подбит")
+
+
+func sasha_fire() -> void:
+	if drive and not driven.is_empty():
+		fire_pending = true
 
 
 func get_hint() -> String:
+	if drive:
+		return "Джойстик — ехать, ОГОНЬ — выстрел, нажми на врага — прицелиться и выстрелить"
 	match mode:
 		"squad":
 			return "Нажми на карту — куда идти пехоте"
@@ -378,6 +632,11 @@ func get_view_rect() -> Rect2:
 
 
 func _tap_world(p: Vector2) -> void:
+	if drive:
+		aim_point = p
+		aim_t = 2.5
+		fire_pending = true
+		return
 	match mode:
 		"squad":
 			mode = ""
@@ -433,8 +692,22 @@ func _say(text: String) -> void:
 # ================================================================ ввод
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not in_battle:
+		return
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
+		if st.index == joy_index and not st.pressed:
+			joy_index = -1
+			joy = Vector2.ZERO
+			return
+		if st.pressed and drive and winner == -1:
+			if joy_index == -1 and hud.joy_hit(st.position):
+				joy_index = st.index
+				_joy_update(st.position)
+				return
+			if hud.fire_hit(st.position):
+				sasha_fire()
+				return
 		if st.pressed:
 			if touches.is_empty() and hud.is_over_ui(st.position):
 				return
@@ -451,13 +724,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_tap(st.position)
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
+		if sd.index == joy_index:
+			_joy_update(sd.position)
+			return
 		if not touches.has(sd.index):
 			return
 		touches[sd.index] = sd.position
 		if touches.size() == 1:
 			if sd.position.distance_to(press_pos) > 14.0:
 				drag_moved = true
-			if drag_moved:
+			if drag_moved and not drive:
 				cam.position -= sd.relative / cam.zoom.x
 		else:
 			var nd := _pinch_distance()
@@ -470,6 +746,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_zoom_by(1.1)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_zoom_by(1.0 / 1.1)
+
+
+func _joy_update(pos: Vector2) -> void:
+	var c: Vector2 = hud.joy_center()
+	var v := (pos - c) / float(hud.joy_radius())
+	joy = v.limit_length(1.0)
 
 
 func _pinch_distance() -> float:
@@ -515,9 +797,10 @@ func _enemy_ai(dt: float) -> void:
 		if s["alive"] and s["team"] == 1 and s["state"] == "trench" and s["kind"] != "sniper" and s["kind"] != "mg":
 			pool.append(s)
 	pool.shuffle()
-	var n := 3 if battle_time < 120.0 else pool.size()
+	var n := int(cfg.get("wave", 3)) if battle_time < 120.0 else pool.size()
 	for i in mini(n, pool.size()):
 		pool[i]["state"] = "attack"
+		pool[i]["delay"] = rng.randf_range(0.0, 1.5)
 
 
 func _update_soldiers(dt: float) -> void:
@@ -538,21 +821,29 @@ func _update_soldiers(dt: float) -> void:
 			var far: Dictionary = _nearest_enemy(pos, team, INF, false)
 			if not far.is_empty():
 				var fp: Vector2 = far["pos"]
-				if pos.distance_to(fp) > 220.0:
-					move_to = fp
+				if pos.distance_to(fp) > float(s["stop"]):
+					var off: Vector2 = s["off"]
+					move_to = fp + off
 					moving = true
+		if moving and float(s["delay"]) > 0.0:
+			s["delay"] = float(s["delay"]) - dt
+			moving = false
 		if moving:
-			var speed := 45.0 * (0.45 if _in_swamp(pos) else 1.0)
+			var speed := SOLDIER_SPEED * float(s["spd"]) * (0.45 if _in_swamp(pos) else 1.0)
 			var d := move_to - pos
-			if d.length() <= speed * dt + 1.0:
+			var dist := d.length()
+			if dist <= speed * dt + 1.0:
 				pos = move_to
 				if state == "move":
 					s["state"] = "hold"
 				elif state == "return":
 					s["state"] = "trench"
 			else:
-				pos += d.normalized() * speed * dt
-				s["ang"] = d.angle()
+				# Каждый боец немного виляет по-своему — цепь идёт вразнобой.
+				var wob := sin(battle_time * 2.2 + float(s["phase"])) * 0.45 if dist > 60.0 else 0.0
+				var dir := (d / dist).rotated(wob)
+				pos += dir * speed * dt
+				s["ang"] = dir.angle()
 			pos = pos.clamp(Vector2(20, 20), WORLD - Vector2(20, 20))
 			s["pos"] = pos
 		if kind == "medic":
@@ -590,6 +881,9 @@ func _update_tanks(dt: float) -> void:
 				if pos.distance_to(np) > 380.0:
 					t["goal"] = np
 					t["has_goal"] = true
+		if is_same(t, driven):
+			_update_driven(t, dt)
+			continue
 		if t["has_goal"]:
 			var goal: Vector2 = t["goal"]
 			var d := goal - pos
@@ -616,17 +910,61 @@ func _update_tanks(dt: float) -> void:
 		if aimed and float(t["cd"]) <= 0.0:
 			t["cd"] = rng.randf_range(2.3, 3.2)
 			var muzzle := pos + Vector2.from_angle(float(t["tur"])) * 66.0
-			_spawn_shot(muzzle, tp, team, 65.0, 0.04, 800.0, "shell")
+			_spawn_shot(muzzle, tp, team, float(t["dmg"]), 0.04, 800.0, "shell")
 			_flash(muzzle, 14.0)
 		if not target["tank"] and float(t["mg_cd"]) <= 0.0 and pos.distance_to(tp) < 450.0:
 			t["mg_cd"] = 0.25
 			_spawn_shot(pos, tp, team, 6.0, 0.12, 900.0, "bullet")
 
 
+func _update_driven(t: Dictionary, dt: float) -> void:
+	# Танк Саши под управлением игрока.
+	var pos: Vector2 = t["pos"]
+	if joy.length() > 0.15:
+		var want := joy.angle()
+		t["ang"] = rotate_toward(float(t["ang"]), want, 2.4 * dt)
+		if absf(angle_difference(float(t["ang"]), want)) < 0.9:
+			var speed := 65.0 * minf(1.0, joy.length()) * (0.4 if _in_swamp(pos) else 1.0)
+			pos += Vector2.from_angle(float(t["ang"])) * speed * dt
+	pos = pos.clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
+	t["pos"] = pos
+	t["cd"] = float(t["cd"]) - dt
+	t["mg_cd"] = float(t["mg_cd"]) - dt
+	var has_aim := false
+	var aim := Vector2.ZERO
+	if aim_t > 0.0:
+		aim = aim_point
+		has_aim = true
+	else:
+		var target: Dictionary = _nearest_enemy(pos, 0, 650.0, false)
+		if not target.is_empty():
+			aim = target["pos"]
+			has_aim = true
+			# Пулемёт Саши сам бьёт по пехоте рядом.
+			if not target["tank"] and float(t["mg_cd"]) <= 0.0 and pos.distance_to(aim) < 450.0:
+				t["mg_cd"] = 0.2
+				_spawn_shot(pos, aim, 0, 7.0, 0.1, 900.0, "bullet")
+	var aimed := true
+	if has_aim:
+		var want_t := (aim - pos).angle()
+		t["tur"] = rotate_toward(float(t["tur"]), want_t, 3.5 * dt)
+		aimed = absf(angle_difference(float(t["tur"]), want_t)) < 0.1
+	if fire_pending and aimed and float(t["cd"]) <= 0.0:
+		fire_pending = false
+		t["cd"] = 1.6
+		var dir := Vector2.from_angle(float(t["tur"]))
+		var muzzle := pos + dir * 66.0
+		var dist := 600.0
+		if has_aim:
+			dist = clampf(muzzle.distance_to(aim), 60.0, 750.0)
+		_spawn_shot(muzzle, muzzle + dir * dist, 0, float(t["dmg"]) * 1.2, 0.0, 900.0, "shell")
+		_flash(muzzle, 16.0)
+
+
 func _update_grad(dt: float) -> void:
 	for team in 2:
 		grad_cd[team] = maxf(0.0, float(grad_cd[team]) - dt)
-	if float(grad_cd[1]) <= 0.0:
+	if float(cfg.get("grad", 0.0)) > 0.0 and float(grad_cd[1]) <= 0.0:
 		var targets: Array = []
 		for u in units:
 			if u["alive"] and u["team"] == 0:
@@ -652,7 +990,7 @@ func _update_grad(dt: float) -> void:
 func _fire_grad(team: int, target: Vector2) -> bool:
 	if float(grad_cd[team]) > 0.0:
 		return false
-	grad_cd[team] = GRAD_RELOAD if team == 0 else rng.randf_range(30.0, 40.0)
+	grad_cd[team] = grad_reload() if team == 0 else float(cfg.get("grad", 30.0)) * rng.randf_range(0.9, 1.1)
 	for i in GRAD_ROCKETS:
 		grad_queue.append({"t": i * 0.12, "team": team, "target": target})
 	if team == 1:
@@ -774,6 +1112,13 @@ func _damage(u: Dictionary, dmg: float, kind: String) -> void:
 		return
 	u["hp"] = 0.0
 	u["alive"] = false
+	if int(u["team"]) == 1:
+		battle_coins += 10 if u["tank"] else 2
+	if is_same(u, driven):
+		drive = false
+		driven = {}
+		joy = Vector2.ZERO
+		joy_index = -1
 	if u["tank"]:
 		booms.append({"pos": u["pos"], "t": 0.0, "r": 90.0})
 		if u["team"] == 0:
@@ -811,6 +1156,24 @@ func _check_winner() -> void:
 		end_timer = 0.0
 		mode = ""
 		selected = {}
+		drive = false
+		driven = {}
+		joy = Vector2.ZERO
+		joy_index = -1
+		var reward := battle_coins
+		var bonus := 0
+		if winner == 0:
+			bonus = int(cfg.get("reward", 100))
+			if mission_done(mission_idx):
+				bonus = bonus / 3
+			else:
+				save_data["done"][str(mission_idx)] = true
+		else:
+			bonus = 20
+		reward += bonus
+		save_data["coins"] = coins() + reward
+		write_save()
+		result_text = "+%d монет (за врагов %d, за миссию %d). Всего: %d" % [reward, battle_coins, bonus, coins()]
 		if smoke:
 			print("SMOKE: бой окончен, победили ", "наши" if winner == 0 else "враги")
 
@@ -887,7 +1250,8 @@ func _draw() -> void:
 	for team in 2:
 		for x in TRENCHES[team]:
 			_draw_trench(x, team)
-		_draw_launcher(LAUNCHER_POS[team], team)
+		if team == 0 or float(cfg.get("grad", 0.0)) > 0.0:
+			_draw_launcher(LAUNCHER_POS[team], team)
 
 	for s in soldiers:
 		if not s["alive"] and view.has_point(s["pos"]):
@@ -966,7 +1330,7 @@ func _draw_launcher(pos: Vector2, team: int) -> void:
 	draw_rect(Rect2(26, -4, 4, 8), COL_TEAM[team])
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if team == 0 and float(grad_cd[0]) > 0.0:
-		_draw_bar(pos + Vector2(0, -34), 1.0 - float(grad_cd[0]) / GRAD_RELOAD, 70.0, Color(0.4, 0.7, 1.0))
+		_draw_bar(pos + Vector2(0, -34), 1.0 - float(grad_cd[0]) / grad_reload(), 70.0, Color(0.4, 0.7, 1.0))
 
 
 func _draw_soldier(s: Dictionary) -> void:

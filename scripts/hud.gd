@@ -1,12 +1,16 @@
 extends Control
-## Интерфейс поверх карты: счёт, подсказки, кнопки, мини-карта, экран победы.
+## Интерфейс боя поверх карты: счёт, подсказки, кнопки, мини-карта,
+## джойстик и кнопка огня для танка Саши, экран итогов боя.
 
 const MM_SIZE := Vector2(260, 144)
+const JOY_R := 110.0
+const FIRE_R := 95.0
 
 var main  # ссылка на главный скрипт боя (main.gd)
 var buttons: Dictionary = {}
 var bar: HBoxContainer
-var restart_btn: Button
+var cmd_btn: Button
+var end_box: HBoxContainer
 
 
 func _ready() -> void:
@@ -19,18 +23,30 @@ func _ready() -> void:
 	_add_button("return", "В ОКОП", Callable(main, "order_return"))
 	_add_button("bazooka", "БАЗУКА", Callable(main, "set_mode").bind("bazooka"))
 	_add_button("grad", "РАКЕТЫ", Callable(main, "set_mode").bind("grad"))
-	restart_btn = _make_button("НОВЫЙ БОЙ")
-	restart_btn.custom_minimum_size = Vector2(300, 90)
-	restart_btn.pressed.connect(Callable(main, "restart"))
-	restart_btn.visible = false
-	add_child(restart_btn)
+	_add_button("drive", "САША", Callable(main, "toggle_drive"))
+
+	cmd_btn = _make_button("КОМАНДИР")
+	cmd_btn.pressed.connect(Callable(main, "toggle_drive"))
+	add_child(cmd_btn)
+
+	end_box = HBoxContainer.new()
+	end_box.add_theme_constant_override("separation", 30)
+	add_child(end_box)
+	var menu_btn := _make_button("В МЕНЮ")
+	menu_btn.custom_minimum_size = Vector2(260, 90)
+	menu_btn.pressed.connect(Callable(main, "go_menu"))
+	end_box.add_child(menu_btn)
+	var again_btn := _make_button("ЕЩЁ РАЗ")
+	again_btn.custom_minimum_size = Vector2(260, 90)
+	again_btn.pressed.connect(Callable(main, "retry"))
+	end_box.add_child(again_btn)
 
 
 func _make_button(text: String) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(150, 84)
+	b.custom_minimum_size = Vector2(140, 84)
 	b.add_theme_font_size_override("font_size", 24)
 	return b
 
@@ -45,11 +61,17 @@ func _add_button(id: String, text: String, action: Callable) -> void:
 func _process(_delta: float) -> void:
 	position = Vector2.ZERO
 	size = get_viewport_rect().size
+	var fighting: bool = main.winner == -1
+	var driving: bool = main.drive
+	bar.visible = fighting and not driving
+	cmd_btn.visible = fighting and driving
+	end_box.visible = not fighting
 	bar.size = bar.get_combined_minimum_size()
 	bar.position = Vector2(12, size.y - bar.size.y - 12)
-	restart_btn.position = Vector2((size.x - restart_btn.custom_minimum_size.x) / 2.0, size.y / 2.0 + 60.0)
-	restart_btn.visible = main.winner != -1
-	bar.visible = main.winner == -1
+	cmd_btn.size = cmd_btn.get_combined_minimum_size()
+	cmd_btn.position = Vector2(12, 110)
+	end_box.size = end_box.get_combined_minimum_size()
+	end_box.position = Vector2((size.x - end_box.size.x) / 2.0, size.y / 2.0 + 90.0)
 	var cd := float(main.grad_cd[0])
 	var grad_btn: Button = buttons["grad"]
 	grad_btn.text = "РАКЕТЫ" if cd <= 0.0 else "РАКЕТЫ %d" % ceili(cd)
@@ -59,17 +81,39 @@ func _process(_delta: float) -> void:
 
 
 func is_over_ui(pos: Vector2) -> bool:
-	for b in buttons.values():
+	var all: Array = buttons.values()
+	all.append(cmd_btn)
+	for c in end_box.get_children():
+		all.append(c)
+	for b in all:
 		var btn: Button = b
 		if btn.is_visible_in_tree() and btn.get_global_rect().has_point(pos):
 			return true
-	if restart_btn.visible and restart_btn.get_global_rect().has_point(pos):
-		return true
 	return false
 
 
+func joy_radius() -> float:
+	return JOY_R
+
+
+func joy_center() -> Vector2:
+	return Vector2(40.0 + JOY_R, size.y - 40.0 - JOY_R)
+
+
+func fire_center() -> Vector2:
+	return Vector2(size.x - 40.0 - FIRE_R, size.y - 50.0 - FIRE_R)
+
+
+func joy_hit(pos: Vector2) -> bool:
+	return pos.distance_to(joy_center()) < JOY_R * 1.5
+
+
+func fire_hit(pos: Vector2) -> bool:
+	return pos.distance_to(fire_center()) < FIRE_R * 1.2
+
+
 func minimap_rect() -> Rect2:
-	return Rect2(Vector2(size.x - MM_SIZE.x - 12.0, 76.0), MM_SIZE)
+	return Rect2(Vector2(size.x - MM_SIZE.x - 12.0, 110.0), MM_SIZE)
 
 
 func minimap_hit(pos: Vector2) -> bool:
@@ -86,29 +130,50 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	# Верхняя полоса со счётом.
 	draw_rect(Rect2(0, 0, size.x, 64), Color(0, 0, 0, 0.45))
-	draw_string(font, Vector2(0, 42), "Окопный фронт", HORIZONTAL_ALIGNMENT_CENTER, size.x, 28, Color.WHITE)
+	var title := "Миссия %d: %s" % [main.mission_idx + 1, main.cfg.get("name", "")]
+	draw_string(font, Vector2(0, 42), title, HORIZONTAL_ALIGNMENT_CENTER, size.x, 26, Color.WHITE)
 	var ours := "Наши: %d бойцов, %d танков" % [main.count_alive(0, false), main.count_alive(0, true)]
 	var theirs := "Враги: %d бойцов, %d танков" % [main.count_alive(1, false), main.count_alive(1, true)]
 	draw_string(font, Vector2(20, 40), ours, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.8, 0.2))
 	draw_string(font, Vector2(size.x - 520, 40), theirs, HORIZONTAL_ALIGNMENT_RIGHT, 500, 20, Color(0.95, 0.3, 0.3))
 
 	if main.winner == -1:
-		# Подсказка.
 		var hint: String = main.get_hint()
 		draw_rect(Rect2(0, 64, size.x, 34), Color(0, 0, 0, 0.3))
 		draw_string(font, Vector2(0, 88), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x, 18, Color(1, 1, 1, 0.9))
-		# Сообщение.
+		if not main.drive:
+			draw_string(font, Vector2(20, 130), "Монеты в бою: +%d" % main.battle_coins, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.85, 0.3))
 		if main.message_t > 0.0:
 			var a := clampf(float(main.message_t), 0.0, 1.0)
-			draw_string(font, Vector2(0, 150), main.message, HORIZONTAL_ALIGNMENT_CENTER, size.x, 32, Color(1, 0.9, 0.4, a))
+			draw_string(font, Vector2(0, 170), main.message, HORIZONTAL_ALIGNMENT_CENTER, size.x, 32, Color(1, 0.9, 0.4, a))
+		if main.drive:
+			_draw_drive_controls(font)
 
 	_draw_minimap()
 
 	if main.winner != -1:
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
-		var title := "ПОБЕДА!" if main.winner == 0 else "ПОРАЖЕНИЕ"
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.6))
+		var t := "ПОБЕДА!" if main.winner == 0 else "ПОРАЖЕНИЕ"
 		var col := Color(1.0, 0.8, 0.2) if main.winner == 0 else Color(0.95, 0.3, 0.3)
-		draw_string(font, Vector2(0, size.y / 2.0), title, HORIZONTAL_ALIGNMENT_CENTER, size.x, 72, col)
+		draw_string(font, Vector2(0, size.y / 2.0 - 20.0), t, HORIZONTAL_ALIGNMENT_CENTER, size.x, 72, col)
+		draw_string(font, Vector2(0, size.y / 2.0 + 40.0), main.result_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 26, Color.WHITE)
+
+
+func _draw_drive_controls(font: Font) -> void:
+	# Джойстик.
+	var c := joy_center()
+	draw_circle(c, JOY_R, Color(0, 0, 0, 0.3))
+	draw_arc(c, JOY_R, 0.0, TAU, 48, Color(1, 1, 1, 0.5), 3.0)
+	var j: Vector2 = main.joy
+	draw_circle(c + j * JOY_R, 42.0, Color(1, 1, 1, 0.45))
+	# Кнопка огня с индикатором перезарядки.
+	var f := fire_center()
+	var ready_k := 1.0
+	if not main.driven.is_empty():
+		ready_k = clampf(1.0 - float(main.driven["cd"]) / 1.6, 0.0, 1.0)
+	draw_circle(f, FIRE_R, Color(0.75, 0.15, 0.1, 0.55 + 0.3 * ready_k))
+	draw_arc(f, FIRE_R, -PI / 2.0, -PI / 2.0 + TAU * ready_k, 48, Color(1, 0.9, 0.4), 5.0)
+	draw_string(font, f + Vector2(-FIRE_R, 10), "ОГОНЬ", HORIZONTAL_ALIGNMENT_CENTER, FIRE_R * 2.0, 28, Color.WHITE)
 
 
 func _draw_minimap() -> void:
