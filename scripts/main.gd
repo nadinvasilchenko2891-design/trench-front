@@ -25,7 +25,7 @@ const GRAD_ROCKETS := 12
 const BAZOOKA_RELOAD := 5.0
 const SOLDIER_RADIUS := 12.0
 const TANK_RADIUS := 34.0
-const TANK_MIN_DIST := 74.0  # ближе танки друг к другу не подъезжают
+const TANK_MIN_DIST := 84.0  # ближе танки друг к другу не подъезжают
 const SOLDIER_SPEED := 80.0
 const NAV_CELL := 50.0
 const SW_CELL := 20.0
@@ -736,6 +736,7 @@ func _process(delta: float) -> void:
 		_enemy_ai(dt)
 		_update_soldiers(dt)
 		_update_tanks(dt)
+		_separate_tanks()
 		_separate_tanks()
 		_update_grad(dt)
 	_rebuild_grid()
