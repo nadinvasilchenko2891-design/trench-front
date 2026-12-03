@@ -276,6 +276,12 @@ func _ready() -> void:
 		menu.set_page("minigames")
 		menu._turn("g", 2)
 		menu._turn("g", -2)
+		menu.set_page("calendar")
+		var td := calendar_today()
+		if int(td["month"]) == 12:
+			print("SMOKE: календарь, окошко 1: ", open_calendar(1), ", повторно: «", open_calendar(1), "»")
+		else:
+			print("SMOKE: календарь, сегодня не декабрь, окошко 1 доступно: ", calendar_available(1))
 		start_minigame("catch")
 	else:
 		go_menu()
@@ -355,7 +361,7 @@ func _new_save() -> Dictionary:
 	var up := {}
 	for u in UPGRADES:
 		up[u["id"]] = 0
-	return {"coins": 0, "up": up, "done": {}, "mg_best": {}}
+	return {"coins": 0, "up": up, "done": {}, "mg_best": {}, "cal": {}}
 
 
 func _load_save() -> void:
@@ -377,6 +383,10 @@ func _load_save() -> void:
 	if done_in is Dictionary:
 		for k in done_in.keys():
 			save_data["done"][str(k)] = true
+	var cal_in = d.get("cal", {})
+	if cal_in is Dictionary:
+		for k in cal_in.keys():
+			save_data["cal"][str(k)] = true
 	var best_in = d.get("mg_best", {})
 	if best_in is Dictionary:
 		for k in best_in.keys():
@@ -466,6 +476,61 @@ func finish_minigame(id: String, reward: int) -> void:
 		else:
 			minigame.visible = false
 			call_deferred("start_mission", 0)
+
+
+# ================================================================ новогодний календарь
+
+# 31 окошко — по одному на каждый день декабря. Открыть можно сегодняшнее
+# и все прошлые дни, которые пропустил. В январе (до 14-го) — все оставшиеся.
+func calendar_today() -> Dictionary:
+	return Time.get_date_dict_from_system()
+
+
+func calendar_open(n: int) -> bool:
+	return save_data["cal"].has(str(n))
+
+
+func calendar_available(n: int) -> bool:
+	var d := calendar_today()
+	var month := int(d["month"])
+	var day := int(d["day"])
+	if month == 12:
+		return n <= day
+	return month == 1 and day <= 14
+
+
+func calendar_prize_text(n: int) -> String:
+	if n == 31:
+		return "1000 монет"
+	if n % 7 == 0:
+		return "+1 уровень прокачки"
+	return "%d монет" % (40 + n * 10)
+
+
+func open_calendar(n: int) -> String:
+	# Возвращает текст, что выпало, или пустую строку, если окошко открыть нельзя.
+	if n < 1 or n > 31 or calendar_open(n) or not calendar_available(n):
+		return ""
+	save_data["cal"][str(n)] = true
+	var text := ""
+	if n % 7 == 0 and n != 31:
+		var open_ups: Array = []
+		for u in UPGRADES:
+			if level(u["id"]) < MAX_LEVEL:
+				open_ups.append(u)
+		if open_ups.is_empty():
+			save_data["coins"] = coins() + 300
+			text = "+300 монет"
+		else:
+			var up: Dictionary = open_ups[randi() % open_ups.size()]
+			save_data["up"][up["id"]] = level(up["id"]) + 1
+			text = "«%s» +1 уровень!" % up["name"]
+	else:
+		var n_coins := 1000 if n == 31 else 40 + n * 10
+		save_data["coins"] = coins() + n_coins
+		text = "+%d монет" % n_coins
+	write_save()
+	return text
 
 
 func minigame_best(id: String) -> int:

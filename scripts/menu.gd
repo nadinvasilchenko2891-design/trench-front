@@ -3,6 +3,7 @@ extends Control
 
 var main  # ссылка на главный скрипт (main.gd)
 var page := "missions"
+var cal_msg := ""  # что выпало в последнем открытом окошке календаря
 var mpage := 0  # страница миссий
 var upage := 0  # страница прокачки
 const MISSIONS_PER_PAGE := 8
@@ -170,21 +171,27 @@ func rebuild() -> void:
 	top.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(top)
 	top.add_child(_label("Монеты: %d" % main.coins(), 30, Color(1.0, 0.85, 0.3)))
-	var b_m := _button("МИССИИ", Vector2(200, 70), 24)
+	var b_m := _button("МИССИИ", Vector2(170, 70), 24)
 	b_m.modulate = Color(1.0, 0.85, 0.3) if page == "missions" else Color.WHITE
 	b_m.pressed.connect(set_page.bind("missions"))
 	top.add_child(b_m)
-	var b_u := _button("ПРОКАЧКА", Vector2(200, 70), 24)
+	var b_u := _button("ПРОКАЧКА", Vector2(170, 70), 24)
 	b_u.modulate = Color(1.0, 0.85, 0.3) if page == "upgrades" else Color.WHITE
 	b_u.pressed.connect(set_page.bind("upgrades"))
 	top.add_child(b_u)
-	var b_g := _button("МИНИ-ИГРЫ", Vector2(220, 70), 24)
+	var b_g := _button("МИНИ-ИГРЫ", Vector2(190, 70), 24)
 	b_g.modulate = Color(1.0, 0.85, 0.3) if page == "minigames" else Color(0.75, 1.0, 0.75)
 	b_g.pressed.connect(set_page.bind("minigames"))
 	top.add_child(b_g)
+	var b_c := _button("КАЛЕНДАРЬ", Vector2(190, 70), 24)
+	b_c.modulate = Color(1.0, 0.85, 0.3) if page == "calendar" else Color(1.0, 0.7, 0.7)
+	b_c.pressed.connect(set_page.bind("calendar"))
+	top.add_child(b_c)
 
 	if page == "missions":
 		_build_missions()
+	elif page == "calendar":
+		_build_calendar()
 	elif page == "minigames":
 		_build_minigames()
 	else:
@@ -282,3 +289,74 @@ func go_back() -> bool:
 		set_page("missions")
 		return true
 	return false
+
+
+# ---------------------------------------------------------------- новогодний календарь
+
+func _cal_button(text: String, col: Color, border: Color) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(118, 66)
+	b.add_theme_font_size_override("font_size", 28)
+	for st in ["normal", "hover", "pressed", "disabled"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = col if st != "pressed" else col.darkened(0.2)
+		sb.set_corner_radius_all(12)
+		sb.set_border_width_all(3)
+		sb.border_color = border
+		b.add_theme_stylebox_override(st, sb)
+	b.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.45))
+	return b
+
+
+func _open_window(n: int) -> void:
+	var got: String = main.open_calendar(n)
+	if got != "":
+		cal_msg = "%d декабря: %s" % [n, got]
+	rebuild()
+
+
+func _build_calendar() -> void:
+	var d: Dictionary = main.calendar_today()
+	var month := int(d["month"])
+	var opened := 0
+	for n in range(1, 32):
+		if main.calendar_open(n):
+			opened += 1
+	var info := ""
+	if month == 12:
+		info = "Сегодня %d декабря. Открывай окошко каждый день! Открыто: %d из 31" % [int(d["day"]), opened]
+	elif month == 1 and int(d["day"]) <= 14:
+		info = "С Новым годом! Можно открыть все оставшиеся окошки до 14 января. Открыто: %d из 31" % opened
+	else:
+		info = "Календарь откроется 1 декабря. Открыто: %d из 31" % opened
+	var head := _label(info, 20, Color(0.75, 1.0, 0.75))
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(head)
+	var legend := _label("Каждое окошко — подарок: монеты, каждый 7-й день — +1 уровень прокачки, 31 декабря — 1000 монет", 17, Color(1, 1, 1, 0.8))
+	legend.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(legend)
+	var grid := GridContainer.new()
+	grid.columns = 8
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 8)
+	root.add_child(grid)
+	for n in range(1, 32):
+		var b: Button
+		if main.calendar_open(n):
+			b = _cal_button("%d" % n, Color(0.16, 0.42, 0.22), Color(0.4, 0.8, 0.45))
+			b.disabled = true
+			b.tooltip_text = main.calendar_prize_text(n)
+		elif main.calendar_available(n):
+			var special := n == 31 or n % 7 == 0
+			b = _cal_button("%d" % n, Color(0.75, 0.12, 0.14) if not special else Color(0.80, 0.55, 0.05), Color(1.0, 0.85, 0.3))
+			b.pressed.connect(_open_window.bind(n))
+		else:
+			b = _cal_button("%d" % n, Color(0.18, 0.2, 0.3), Color(0.35, 0.38, 0.5))
+			b.disabled = true
+		grid.add_child(b)
+	var hint := "Красное окошко — можно открыть, золотое — особый подарок, зелёное — уже открыто, тёмное — ещё рано"
+	var msg := _label(cal_msg if cal_msg != "" else hint, 24 if cal_msg != "" else 16, Color(1.0, 0.85, 0.3) if cal_msg != "" else Color(1, 1, 1, 0.7))
+	msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(msg)
