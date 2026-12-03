@@ -37,8 +37,8 @@ jobs:
         run: |
           godot --headless --quit-after 5000 -- --smoke 2>&1 | tee check.log
           grep "SMOKE: бой окончен" check.log || echo "::warning::Бой не закончился за время проверки"
-          if ! grep -q "SMOKE: погода «Гроза» ок" check.log; then
-            echo "::error::Проверка не дошла до миссии с грозой"
+          if ! grep -q "ок, миссия 38" check.log; then
+            echo "::error::Проверка не дошла до миссии 38"
             exit 1
           fi
           if ! grep -q "SMOKE: шаг 9_undrive" check.log; then

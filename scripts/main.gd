@@ -75,54 +75,26 @@ const UPGRADES := [
 	{"id": "coins", "name": "Трофеи", "desc": "+10% монет за бой за уровень"},
 ]
 
-# Карты (погода). У каждой миссии своя: номер миссии по кругу — лето, зима, пустыня, лес, дождь.
+# Карты (погода). На всех картах только зима: снег, снежная буря, гололёд, град.
+# Погода идёт по кругу: миссия 1 — снег, 2 — снежная буря, 3 — гололёд, 4 — град, 5 — снова снег...
+# range_k — насколько далеко видят бойцы и танки, mud — скорость всех, turn_k — как быстро поворачивают танки.
 const THEMES := [
-	{"name": "Лето", "ground": Color(0.42, 0.33, 0.22), "swamp": Color(0.25, 0.30, 0.17), "water": Color(0.19, 0.25, 0.20),
-		"reed": Color(0.45, 0.50, 0.25), "trench": Color(0.22, 0.16, 0.10), "edge": Color(0.34, 0.26, 0.17),
-		"sand": Color(0.62, 0.55, 0.40), "crater": Color(0.27, 0.21, 0.14), "obstacle": "swamp", "weather": "",
-		"blobs": 16, "slow": 0.45, "mud": 1.0},
-	{"name": "Зима", "ground": Color(0.86, 0.88, 0.91), "swamp": Color(0.72, 0.83, 0.90), "water": Color(0.62, 0.77, 0.88),
+	{"name": "Снег", "ground": Color(0.86, 0.88, 0.91), "swamp": Color(0.72, 0.83, 0.90), "water": Color(0.62, 0.77, 0.88),
 		"reed": Color(0.55, 0.52, 0.42), "trench": Color(0.42, 0.40, 0.38), "edge": Color(0.95, 0.96, 0.98),
 		"sand": Color(0.80, 0.80, 0.78), "crater": Color(0.50, 0.48, 0.45), "obstacle": "ice", "weather": "snow",
 		"blobs": 14, "slow": 0.5, "mud": 0.9},
-	{"name": "Пустыня", "ground": Color(0.84, 0.72, 0.48), "swamp": Color(0.74, 0.60, 0.38), "water": Color(0.66, 0.52, 0.32),
-		"reed": Color(0.42, 0.47, 0.24), "trench": Color(0.55, 0.42, 0.24), "edge": Color(0.76, 0.63, 0.41),
-		"sand": Color(0.92, 0.84, 0.64), "crater": Color(0.62, 0.50, 0.32), "obstacle": "quicksand", "weather": "",
-		"blobs": 12, "slow": 0.4, "mud": 1.0},
-	{"name": "Лес", "ground": Color(0.30, 0.40, 0.20), "swamp": Color(0.22, 0.31, 0.15), "water": Color(0.18, 0.27, 0.13),
-		"reed": Color(0.36, 0.50, 0.22), "trench": Color(0.22, 0.17, 0.10), "edge": Color(0.30, 0.34, 0.18),
-		"sand": Color(0.55, 0.50, 0.36), "crater": Color(0.26, 0.22, 0.14), "obstacle": "forest", "weather": "",
-		"blobs": 20, "slow": 0.55, "mud": 1.0},
-	{"name": "Дождь", "ground": Color(0.32, 0.27, 0.20), "swamp": Color(0.22, 0.26, 0.18), "water": Color(0.25, 0.31, 0.33),
-		"reed": Color(0.36, 0.42, 0.22), "trench": Color(0.18, 0.14, 0.10), "edge": Color(0.27, 0.22, 0.15),
-		"sand": Color(0.50, 0.45, 0.34), "crater": Color(0.20, 0.17, 0.12), "obstacle": "swamp", "weather": "rain",
-		"blobs": 22, "slow": 0.45, "mud": 0.85},
-	# Новая погода для миссий 33–38. range_k — насколько ближе видят бойцы и танки.
-	{"name": "Туман", "ground": Color(0.40, 0.37, 0.30), "swamp": Color(0.27, 0.31, 0.22), "water": Color(0.24, 0.29, 0.27),
-		"reed": Color(0.45, 0.50, 0.30), "trench": Color(0.22, 0.17, 0.12), "edge": Color(0.34, 0.28, 0.20),
-		"sand": Color(0.60, 0.56, 0.44), "crater": Color(0.27, 0.23, 0.17), "obstacle": "swamp", "weather": "fog",
-		"blobs": 18, "slow": 0.45, "mud": 1.0, "range_k": 0.7},
-	{"name": "Ночь", "ground": Color(0.34, 0.29, 0.22), "swamp": Color(0.22, 0.27, 0.17), "water": Color(0.15, 0.20, 0.24),
-		"reed": Color(0.38, 0.44, 0.24), "trench": Color(0.18, 0.13, 0.09), "edge": Color(0.30, 0.24, 0.16),
-		"sand": Color(0.55, 0.50, 0.38), "crater": Color(0.22, 0.18, 0.13), "obstacle": "swamp", "weather": "night",
-		"blobs": 16, "slow": 0.45, "mud": 1.0, "range_k": 0.8},
-	{"name": "Осень", "ground": Color(0.50, 0.37, 0.21), "swamp": Color(0.42, 0.30, 0.14), "water": Color(0.30, 0.28, 0.20),
-		"reed": Color(0.75, 0.48, 0.15), "trench": Color(0.26, 0.18, 0.10), "edge": Color(0.45, 0.32, 0.16),
-		"sand": Color(0.66, 0.55, 0.38), "crater": Color(0.30, 0.22, 0.13), "obstacle": "forest", "weather": "leaves",
-		"blobs": 18, "slow": 0.55, "mud": 1.0,
-		"tree": [Color(0.50, 0.25, 0.06), Color(0.78, 0.42, 0.10), Color(0.93, 0.66, 0.20)]},
-	{"name": "Метель", "ground": Color(0.90, 0.92, 0.95), "swamp": Color(0.74, 0.84, 0.92), "water": Color(0.65, 0.79, 0.90),
+	{"name": "Снежная буря", "ground": Color(0.90, 0.92, 0.95), "swamp": Color(0.74, 0.84, 0.92), "water": Color(0.65, 0.79, 0.90),
 		"reed": Color(0.55, 0.52, 0.42), "trench": Color(0.45, 0.43, 0.42), "edge": Color(0.97, 0.98, 1.0),
 		"sand": Color(0.82, 0.82, 0.80), "crater": Color(0.55, 0.53, 0.50), "obstacle": "ice", "weather": "blizzard",
 		"blobs": 16, "slow": 0.5, "mud": 0.8, "range_k": 0.75},
-	{"name": "Песчаная буря", "ground": Color(0.82, 0.68, 0.44), "swamp": Color(0.72, 0.57, 0.35), "water": Color(0.64, 0.50, 0.30),
-		"reed": Color(0.42, 0.45, 0.24), "trench": Color(0.55, 0.42, 0.24), "edge": Color(0.75, 0.61, 0.39),
-		"sand": Color(0.90, 0.82, 0.60), "crater": Color(0.60, 0.48, 0.30), "obstacle": "quicksand", "weather": "sandstorm",
-		"blobs": 14, "slow": 0.4, "mud": 0.9, "range_k": 0.75},
-	{"name": "Гроза", "ground": Color(0.30, 0.26, 0.19), "swamp": Color(0.21, 0.25, 0.17), "water": Color(0.24, 0.30, 0.33),
-		"reed": Color(0.34, 0.40, 0.21), "trench": Color(0.17, 0.13, 0.09), "edge": Color(0.26, 0.21, 0.14),
-		"sand": Color(0.48, 0.43, 0.32), "crater": Color(0.19, 0.16, 0.11), "obstacle": "swamp", "weather": "storm",
-		"blobs": 22, "slow": 0.45, "mud": 0.85},
+	{"name": "Гололёд", "ground": Color(0.78, 0.86, 0.92), "swamp": Color(0.62, 0.78, 0.90), "water": Color(0.55, 0.72, 0.88),
+		"reed": Color(0.55, 0.55, 0.50), "trench": Color(0.40, 0.42, 0.46), "edge": Color(0.88, 0.93, 0.97),
+		"sand": Color(0.78, 0.82, 0.86), "crater": Color(0.48, 0.52, 0.56), "obstacle": "ice", "weather": "ice",
+		"blobs": 18, "slow": 0.5, "mud": 0.85, "turn_k": 0.55},
+	{"name": "Град", "ground": Color(0.82, 0.84, 0.87), "swamp": Color(0.68, 0.78, 0.86), "water": Color(0.58, 0.72, 0.84),
+		"reed": Color(0.52, 0.50, 0.42), "trench": Color(0.38, 0.37, 0.36), "edge": Color(0.92, 0.93, 0.95),
+		"sand": Color(0.76, 0.76, 0.75), "crater": Color(0.46, 0.45, 0.43), "obstacle": "ice", "weather": "hail",
+		"blobs": 15, "slow": 0.5, "mud": 0.9, "range_k": 0.85},
 ]
 # Ещё 40 миссий (5 страниц): погода идёт по кругу из всех 11 видов,
 # враги с 39-й миссии — «элита»: бойцы крепче и бьют сильнее.
@@ -136,7 +108,7 @@ const ELITE_MISSION_NAMES := [
 	"Болотный край", "Дым над полем", "Седьмой рубеж", "Стальной дождь", "Линия фронта",
 	"Зимний штурм", "Жаркий полдень", "Тёмная ночь", "Генеральный штурм", "Великая победа",
 ]
-const BASE_THEME_COUNT := 5  # миссии 1–32 идут по кругу по первым 5 погодам
+const BASE_THEME_COUNT := 4
 
 const FINAL_MISSIONS := [
 	["Туманное утро", 5], ["Ночная вылазка", 6], ["Листопад", 7],
@@ -179,6 +151,7 @@ var perf_us := 0
 var perf_frames := 0
 var gifts: Array = []
 var rage_t := 0.0  # «новогодняя ярость» из подарка: урон ×1.5
+var ice_glints: Array = []
 var tanks_killed := 0  # сколько вражеских танков подбито в этом бою
 const GIFT_EVERY := 5  # подарок за каждый 5-й подбитый танк
 var gift_every := GIFT_EVERY
@@ -344,8 +317,11 @@ func _make_missions() -> void:
 			"bazookas": mini(10, 4 + k / 4),
 			"wave": 8,
 			"reward": 700 + 60 * k,
-			"theme": (missions.size()) % THEMES.size(),
+			"theme": 0,
 		})
+	# Погода у всех миссий по кругу: снег, снежная буря, гололёд, град.
+	for i in missions.size():
+		missions[i]["theme"] = i % THEMES.size()
 
 
 # Элитные враги с 39-й миссии: +3% здоровья и урона бойцов за каждую миссию.
@@ -452,8 +428,8 @@ func go_menu() -> void:
 # ================================================================ подготовка
 
 func _make_terrain() -> void:
-	# Карта своя у каждой миссии: погода (лето, зима, пустыня, лес, дождь) и расположение
-	# болот / льда / зыбучих песков / рощ. Рисуется один раз в фоновом слое.
+	# Карта своя у каждой миссии: погода (снег, снежная буря, гололёд, град) и расположение
+	# замёрзших озёр. Рисуется один раз в фоновом слое.
 	var r := RandomNumberGenerator.new()
 	r.seed = 7 + mission_idx * 31
 	ground_spots.clear()
@@ -461,6 +437,10 @@ func _make_terrain() -> void:
 	swamp_blobs.clear()
 	reeds.clear()
 	trees.clear()
+	ice_glints.clear()
+	if theme["weather"] == "ice":
+		for i in 260:
+			ice_glints.append(Vector2(r.randf_range(0, WORLD.x), r.randf_range(0, WORLD.y)))
 	var ground: Color = theme["ground"]
 	for i in 320:
 		ground_spots.append({
@@ -1361,7 +1341,7 @@ func _follow_path(t: Dictionary, dt: float) -> void:
 		t["has_goal"] = false
 		return
 	var want := d.angle()
-	t["ang"] = rotate_toward(float(t["ang"]), want, 1.8 * dt)
+	t["ang"] = rotate_toward(float(t["ang"]), want, 1.8 * float(theme.get("turn_k", 1.0)) * dt)
 	if absf(angle_difference(float(t["ang"]), want)) < 0.6:
 		pos += Vector2.from_angle(float(t["ang"])) * speed * dt
 		t["trk"] = float(t["trk"]) + speed * dt
@@ -1373,7 +1353,7 @@ func _update_driven(t: Dictionary, dt: float) -> void:
 	var pos: Vector2 = t["pos"]
 	if joy.length() > 0.15:
 		var want := joy.angle()
-		t["ang"] = rotate_toward(float(t["ang"]), want, 2.4 * dt)
+		t["ang"] = rotate_toward(float(t["ang"]), want, 2.4 * float(theme.get("turn_k", 1.0)) * dt)
 		if absf(angle_difference(float(t["ang"]), want)) < 0.9:
 			var speed := 65.0 * float(t["spd_k"]) * minf(1.0, joy.length()) * (0.4 if _in_swamp(pos) else 1.0)
 			pos += Vector2.from_angle(float(t["ang"])) * speed * dt
@@ -1806,6 +1786,29 @@ func _draw_xmas_static(c: CanvasItem) -> void:
 	_draw_snowman(c, Vector2(240.0, 1180.0), 1.3)
 
 
+func _draw_winter_ground(c: CanvasItem) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = 555 + mission_idx
+	match String(theme["weather"]):
+		"ice":
+			# Гололёд: блестящие полосы раскатанного льда.
+			for i in 90:
+				var p := Vector2(r.randf_range(0, WORLD.x), r.randf_range(0, WORLD.y))
+				var d := Vector2.from_angle(r.randf_range(-0.5, 0.5)) * r.randf_range(60.0, 180.0)
+				c.draw_line(p, p + d, Color(1, 1, 1, 0.35), r.randf_range(4.0, 12.0))
+				c.draw_line(p + Vector2(0, 6), p + d + Vector2(0, 6), Color(0.6, 0.75, 0.88, 0.3), 3.0)
+		"hail":
+			# Град: на земле россыпь льдинок.
+			for i in 900:
+				var p := Vector2(r.randf_range(0, WORLD.x), r.randf_range(0, WORLD.y))
+				c.draw_circle(p, r.randf_range(1.5, 3.5), Color(0.97, 0.99, 1.0, 0.85))
+		"blizzard":
+			# Буря: длинные снежные наносы по ветру.
+			for i in 70:
+				var p := Vector2(r.randf_range(0, WORLD.x), r.randf_range(0, WORLD.y))
+				c.draw_line(p, p + Vector2(r.randf_range(80.0, 220.0), r.randf_range(-15.0, 15.0)), Color(1, 1, 1, 0.5), r.randf_range(8.0, 18.0))
+
+
 func _draw_snowman(c: CanvasItem, p: Vector2, s: float) -> void:
 	# Снеговик: три снежных кома, ведро на голове, нос-морковка, глаза, шарф и руки-ветки.
 	c.draw_circle(p + Vector2(10, 14) * s, 24.0 * s, Color(0, 0, 0, 0.18))
@@ -1867,7 +1870,7 @@ func _draw_garlands() -> void:
 func _draw_light_snow() -> void:
 	# Лёгкий снежок во всех миссиях (в метель и снег — свой, сильнее).
 	var weather: String = theme["weather"]
-	if weather == "snow" or weather == "blizzard":
+	if weather == "snow" or weather == "blizzard" or weather == "hail":
 		return
 	var v := get_view_rect()
 	var sz := 3.5 / cam.zoom.x
@@ -2082,6 +2085,7 @@ func _draw_bg() -> void:
 			_draw_trench(c, x, team)
 		if team == 0 or float(cfg.get("grad", 0.0)) > 0.0:
 			_draw_launcher(c, LAUNCHER_POS[team], team)
+	_draw_winter_ground(c)
 	_draw_xmas_static(c)
 
 
@@ -2195,6 +2199,18 @@ func _draw_weather_tint() -> void:
 			draw_rect(v, Color(0.92, 0.95, 1.0, 0.22))
 		"sandstorm":
 			draw_rect(v, Color(0.80, 0.62, 0.35, 0.30))
+		"hail":
+			draw_rect(v, Color(0.18, 0.20, 0.26, 0.25))
+		"ice":
+			# Блики на льду мерцают.
+			for i in ice_glints.size():
+				var gp: Vector2 = ice_glints[i]
+				if v.has_point(gp):
+					var a := maxf(0.0, sin(t_total * 2.0 + i * 1.7))
+					if a > 0.3:
+						var ln := 7.0 * a
+						draw_line(gp - Vector2(ln, 0), gp + Vector2(ln, 0), Color(1, 1, 1, a), 2.0)
+						draw_line(gp - Vector2(0, ln), gp + Vector2(0, ln), Color(1, 1, 1, a), 2.0)
 
 
 func _draw_weather() -> void:
@@ -2218,6 +2234,19 @@ func _draw_weather() -> void:
 			var ph := fmod(t_total, 6.3)
 			if ph < 0.10 or (ph > 0.22 and ph < 0.30):
 				draw_rect(v, Color(0.9, 0.92, 1.0, 0.45))
+	elif weather == "hail":
+		# Град: крупные льдинки летят быстро и чуть наискось, на земле — отскоки.
+		var sz := 5.0 / z
+		for i in 160:
+			var x := fmod(i * 97.31 + t_total * 140.0, w)
+			var y := fmod(i * 53.77 + t_total * 1100.0, h)
+			var p := v.position + Vector2(x, y)
+			draw_line(p, p + Vector2(-3, 10) / z, Color(0.9, 0.95, 1.0, 0.35), 2.0 / z)
+			draw_circle(p, sz * 0.6, Color(0.95, 0.98, 1.0, 0.9))
+		for i in 40:
+			var k := fmod(t_total * 3.0 + i * 0.37, 1.0)
+			var bp := v.position + Vector2(fmod(i * 211.3, w), fmod(i * 137.9, h))
+			draw_arc(bp, (3.0 + 10.0 * k) / z, 0.0, TAU, 10, Color(1, 1, 1, 0.5 * (1.0 - k)), 1.5 / z)
 	elif weather == "snow" or weather == "blizzard":
 		var sz := 4.0 / z
 		var n := 170 if weather == "snow" else 300
