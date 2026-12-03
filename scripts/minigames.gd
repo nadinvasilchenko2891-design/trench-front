@@ -17,7 +17,7 @@ const GAMES := {
 	"tanks": {"name": "Танковый тир", "desc": "Стреляй по вражеским танкам — нажимай на них, нужно 2 попадания. Танк с жёлтым флагом — свой, не стрелять! 35 секунд.", "pay": "8 монет за танк"},
 	"stack": {"name": "Снежная башня", "desc": "Нажимай, чтобы опустить снежный блок точно на башню. Что свисает — отваливается.", "pay": "10 монет за этаж"},
 	"mines": {"name": "Минное поле", "desc": "Открывай клетки, цифра — сколько мин рядом. Открой все клетки без мин. ПОБЕДА = СЕКРЕТНЫЙ КОД!", "pay": "150 монет за победу", "code": true},
-	"safe": {"name": "Сейф Деда Мороза", "desc": "Угадай код из 3 разных цифр (1–6) за 8 попыток. Зелёный — цифра на месте, жёлтый — цифра есть, но не тут. ПОБЕДА = СЕКРЕТНЫЙ КОД!", "pay": "до 200 монет", "code": true},
+	"safe": {"name": "Сейф Деда Мороза", "desc": "Угадай шестизначный код из разных цифр (0–9) за 12 попыток. Зелёный — цифра на месте, жёлтый — цифра есть, но не тут. ПОБЕДА = СЕКРЕТНЫЙ КОД!", "pay": "до 300 монет", "code": true},
 }
 const CATCH_TIME := 45.0
 const SNOW_TIME := 30.0
@@ -27,6 +27,9 @@ const TANKS_TIME := 35.0
 const MINES_W := 7
 const MINES_H := 5
 const MINES_N := 6
+const SAFE_LEN := 6  # сколько цифр в коде сейфа
+const SAFE_TRIES := 12  # сколько попыток
+const SAFE_KEYS := [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]  # кнопки: два ряда по 5
 
 var main
 var game := ""
@@ -186,9 +189,9 @@ func start(id: String) -> void:
 			for i in MINES_W * MINES_H:
 				cells.append({"mine": false, "open": false, "n": 0})
 		"safe":
-			var digits := [1, 2, 3, 4, 5, 6]
+			var digits := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 			digits.shuffle()
-			secret = [digits[0], digits[1], digits[2]]
+			secret = digits.slice(0, SAFE_LEN)
 
 
 func _finish(win: bool) -> void:
@@ -216,7 +219,7 @@ func _finish(win: bool) -> void:
 		"mines":
 			reward = 150 if win else 20
 		"safe":
-			reward = maxi(60, 200 - (attempts.size() - 1) * 20) if win else 20
+			reward = maxi(80, 300 - (attempts.size() - 1) * 20) if win else 20
 	main.finish_minigame(game, reward)
 	if win and GAMES[game].get("code", false) and main.smoke:
 		print("SMOKE: показан секретный код ", SECRET_CODE, " в игре ", game)
@@ -319,9 +322,9 @@ func _tap(p: Vector2) -> void:
 					_open_cell(i)
 					return
 		"safe":
-			for d in 6:
+			for d in SAFE_KEYS.size():
 				if _key_rect(d).has_point(p):
-					_safe_digit(d + 1)
+					_safe_digit(SAFE_KEYS[d])
 					return
 			if _erase_rect().has_point(p) and not guess.is_empty():
 				guess.pop_back()
@@ -834,28 +837,29 @@ func _update_mines(dt: float) -> void:
 # ================================================================ «Сейф Деда Мороза»
 
 func _key_rect(d: int) -> Rect2:
-	var kw := 110.0
-	var gap := 14.0
+	# 10 кнопок цифр: два ряда по 5.
+	var kw := 96.0
+	var gap := 12.0
 	var x0 := size.x / 2.0 + 40.0
-	return Rect2(Vector2(x0 + (d % 3) * (kw + gap), size.y * 0.32 + (d / 3) * (kw + gap)), Vector2(kw, kw))
+	return Rect2(Vector2(x0 + (d % 5) * (kw + gap), size.y * 0.33 + (d / 5) * (kw + gap)), Vector2(kw, kw))
 
 
 func _erase_rect() -> Rect2:
-	var r := _key_rect(3)
-	return Rect2(Vector2(r.position.x, r.end.y + 14.0), Vector2(3 * 110.0 + 2 * 14.0, 70.0))
+	var r := _key_rect(5)
+	return Rect2(Vector2(r.position.x, r.end.y + 14.0), Vector2(5 * 96.0 + 4 * 12.0, 70.0))
 
 
 func _safe_digit(d: int) -> void:
-	if d in guess or guess.size() >= 3:
+	if d in guess or guess.size() >= SAFE_LEN:
 		return
 	guess.append(d)
-	if guess.size() < 3:
+	if guess.size() < SAFE_LEN:
 		return
 	# st: 2 — цифра на своём месте (зелёная), 1 — цифра есть, но не тут (жёлтая), 0 — нет такой.
 	var green := 0
 	var yellow := 0
 	var st: Array = []
-	for i in 3:
+	for i in SAFE_LEN:
 		if guess[i] == secret[i]:
 			green += 1
 			st.append(2)
@@ -866,9 +870,9 @@ func _safe_digit(d: int) -> void:
 			st.append(0)
 	attempts.append({"g": guess.duplicate(), "green": green, "yellow": yellow, "st": st})
 	guess.clear()
-	if green == 3:
+	if green == SAFE_LEN:
 		_finish(true)
-	elif attempts.size() >= 8:
+	elif attempts.size() >= SAFE_TRIES:
 		_finish(false)
 
 
@@ -876,9 +880,9 @@ func _update_safe(dt: float) -> void:
 	if main.smoke and _auto(0.3, dt):
 		# Автопроверка: первая попытка наугад, вторая — правильная.
 		if attempts.is_empty():
-			var wrong := [1, 2, 3]
-			if wrong == secret:
-				wrong = [4, 5, 6]
+			# Те же цифры, но со сдвигом — заведомо неверный код.
+			var wrong: Array = secret.slice(1)
+			wrong.append(secret[0])
 			_safe_digit(wrong[guess.size()])
 		else:
 			_safe_digit(secret[guess.size()])
@@ -1000,7 +1004,7 @@ func _draw_top_bar() -> void:
 		"mines":
 			line = "Мин на поле: %d" % MINES_N
 		"safe":
-			line = "Попытка: %d из 8" % mini(8, attempts.size() + 1)
+			line = "Попытка: %d из %d" % [mini(SAFE_TRIES, attempts.size() + 1), SAFE_TRIES]
 	draw_string(font, Vector2(0, 52), line, HORIZONTAL_ALIGNMENT_CENTER, size.x, 26, Color.WHITE)
 
 
@@ -1013,7 +1017,10 @@ func _draw_result() -> void:
 	draw_string(font, Vector2(0, cy - 40.0), title, HORIZONTAL_ALIGNMENT_CENTER, size.x, 50, Color(1.0, 0.85, 0.35))
 	draw_string(font, Vector2(0, cy + 15.0), "Награда: +%d монет   (всего %d)" % [reward, main.coins()], HORIZONTAL_ALIGNMENT_CENTER, size.x, 30, Color(1.0, 0.85, 0.3))
 	if game == "safe" and not won:
-		draw_string(font, Vector2(0, cy + 55.0), "Код сейфа был: %d%d%d" % [secret[0], secret[1], secret[2]], HORIZONTAL_ALIGNMENT_CENTER, size.x, 24, Color.WHITE)
+		var code_str := ""
+		for dg in secret:
+			code_str += str(dg)
+		draw_string(font, Vector2(0, cy + 55.0), "Код сейфа был: %s" % code_str, HORIZONTAL_ALIGNMENT_CENTER, size.x, 24, Color.WHITE)
 	if has_code:
 		# Секретный код за победу.
 		var panel := Rect2(Vector2(size.x / 2.0 - 300.0, cy + 40.0), Vector2(600.0, 190.0))
@@ -1326,12 +1333,12 @@ func _hint_text(st: Array) -> String:
 	# Подсказка словами: какая по счёту цифра верная, какая «почти».
 	var ok := PackedStringArray()
 	var near := PackedStringArray()
-	for i in 3:
+	for i in st.size():
 		if int(st[i]) == 2:
 			ok.append(str(i + 1))
 		elif int(st[i]) == 1:
 			near.append(str(i + 1))
-	if ok.size() == 3:
+	if ok.size() == st.size():
 		return "Все верно — открыто!"
 	var parts := PackedStringArray()
 	if not ok.is_empty():
@@ -1346,8 +1353,8 @@ func _hint_text(st: Array) -> String:
 func _draw_safe() -> void:
 	var font := ThemeDB.fallback_font
 	# Сейф слева с попытками: цифры подсвечены, справа подсказка словами.
-	var bw := 640.0
-	var box := Rect2(Vector2(size.x / 2.0 + 20.0 - bw, 96.0), Vector2(bw, size.y - 120.0))
+	var bw := minf(720.0, size.x / 2.0 + 10.0)
+	var box := Rect2(Vector2(size.x / 2.0 + 20.0 - bw, 92.0), Vector2(bw, size.y - 104.0))
 	draw_rect(Rect2(box.position + Vector2(8, 10), box.size), Color(0, 0, 0, 0.3))
 	draw_rect(box, Color(0.35, 0.37, 0.42))
 	draw_rect(box.grow(-10.0), Color(0.25, 0.27, 0.32))
@@ -1362,13 +1369,13 @@ func _draw_safe() -> void:
 	draw_rect(Rect2(box.position + Vector2(430, 44), Vector2(22, 22)), Color(0.45, 0.45, 0.48))
 	draw_string(font, Vector2(box.position.x + 458.0, ly), "нет такой", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
 	var top := box.position.y + 80.0
-	var rh := minf(54.0, (box.end.y - 14.0 - top) / 8.0)
+	var rh := minf(46.0, (box.end.y - 10.0 - top) / SAFE_TRIES)
 	for i in attempts.size():
 		var a: Dictionary = attempts[i]
 		var y := top + i * rh
 		var g: Array = a["g"]
-		var st: Array = a.get("st", [0, 0, 0])
-		for k in 3:
+		var st: Array = a.get("st", [])
+		for k in st.size():
 			var cell := Rect2(Vector2(box.position.x + 24.0 + k * (rh + 4.0), y + 3.0), Vector2(rh - 2.0, rh - 6.0))
 			var c := Color(0.45, 0.45, 0.48)
 			if int(st[k]) == 2:
@@ -1376,25 +1383,26 @@ func _draw_safe() -> void:
 			elif int(st[k]) == 1:
 				c = Color(0.9, 0.72, 0.1)
 			draw_rect(cell, c)
-			draw_string(font, Vector2(cell.position.x, cell.get_center().y + 11.0), str(g[k]), HORIZONTAL_ALIGNMENT_CENTER, cell.size.x, 30, Color.WHITE)
-		var tx := box.position.x + 24.0 + 3.0 * (rh + 4.0) + 16.0
-		draw_string(font, Vector2(tx, y + rh * 0.62), _hint_text(st), HORIZONTAL_ALIGNMENT_LEFT, box.end.x - tx - 14.0, 20, Color.WHITE)
+			draw_string(font, Vector2(cell.position.x, cell.get_center().y + 9.0), str(g[k]), HORIZONTAL_ALIGNMENT_CENTER, cell.size.x, 26, Color.WHITE)
+		var tx := box.position.x + 24.0 + SAFE_LEN * (rh + 4.0) + 12.0
+		draw_string(font, Vector2(tx, y + rh * 0.62), _hint_text(st), HORIZONTAL_ALIGNMENT_LEFT, box.end.x - tx - 12.0, 17, Color.WHITE)
 	# Текущий набор.
-	var disp := Rect2(Vector2(size.x / 2.0 + 40.0, 120.0), Vector2(3 * 110.0 + 2 * 14.0, 90.0))
+	var disp := Rect2(Vector2(size.x / 2.0 + 40.0, 110.0), Vector2(5 * 96.0 + 4 * 12.0, 90.0))
 	draw_rect(disp, Color(0.08, 0.12, 0.1))
 	draw_rect(disp, Color(1.0, 0.85, 0.3), false, 3.0)
 	var shown := ""
-	for k in 3:
-		shown += (str(guess[k]) if k < guess.size() else "_") + "  "
+	for k in SAFE_LEN:
+		shown += (str(guess[k]) if k < guess.size() else "_") + " "
 	draw_string(font, Vector2(disp.position.x, disp.position.y + 64.0), shown.strip_edges(), HORIZONTAL_ALIGNMENT_CENTER, disp.size.x, 52, Color(0.3, 1.0, 0.4))
-	# Кнопки цифр 1–6.
-	for d in 6:
+	# Кнопки цифр 1–9 и 0.
+	for d in SAFE_KEYS.size():
 		var r := _key_rect(d)
-		var used := (d + 1) in guess
+		var digit: int = SAFE_KEYS[d]
+		var used := digit in guess
 		draw_rect(Rect2(r.position + Vector2(4, 5), r.size), Color(0, 0, 0, 0.3))
 		draw_rect(r, Color(0.45, 0.47, 0.52) if not used else Color(0.3, 0.3, 0.33))
 		draw_rect(r.grow(-6.0), Color(0.58, 0.6, 0.66) if not used else Color(0.35, 0.35, 0.38))
-		draw_string(font, Vector2(r.position.x, r.get_center().y + 18.0), str(d + 1), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 52, Color.WHITE)
+		draw_string(font, Vector2(r.position.x, r.get_center().y + 16.0), str(digit), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 46, Color.WHITE)
 	var er := _erase_rect()
 	draw_rect(er, Color(0.6, 0.15, 0.15))
 	draw_string(font, Vector2(er.position.x, er.get_center().y + 11.0), "СТЕРЕТЬ", HORIZONTAL_ALIGNMENT_CENTER, er.size.x, 30, Color.WHITE)
