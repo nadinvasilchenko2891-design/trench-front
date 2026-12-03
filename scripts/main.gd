@@ -13,7 +13,8 @@ extends Node2D
 ## Всё рисуется кодом, картинки не нужны.
 
 const WORLD := Vector2(3600, 2000)
-const SOLDIERS_PER_TRENCH := 10
+const SOLDIERS_PER_TRENCH := 20  # у игрока 40 бойцов: по 20 в двух окопах
+const ENEMY_MAX_SOLDIERS := 44
 const TANKS_PER_SIDE := 12  # у игрока 12 танков
 const TRENCHES := [[300.0, 450.0], [3300.0, 3150.0]]  # [наши], [враги]
 const TRENCH_TOP := 300.0
@@ -152,6 +153,7 @@ var perf_frames := 0
 var gifts: Array = []
 var rage_t := 0.0  # «новогодняя ярость» из подарка: урон ×1.5
 var ice_glints: Array = []
+var lod := false
 var tanks_killed := 0  # сколько вражеских танков подбито в этом бою
 const GIFT_EVERY := 5  # подарок за каждый 5-й подбитый танк
 var gift_every := GIFT_EVERY
@@ -275,7 +277,7 @@ func _make_missions() -> void:
 	for k in range(1, EXTRA_MISSION_NAMES.size() + 1):
 		missions.append({
 			"name": EXTRA_MISSION_NAMES[k - 1],
-			"soldiers": mini(50, 24 + k),
+			"soldiers": mini(ENEMY_MAX_SOLDIERS, 24 + k),
 			"tanks": mini(12, 5 + k / 3),
 			"mines": mini(120, 50 + 3 * k),
 			"grad": maxf(10.0, 22.0 - k * 0.5),
@@ -293,7 +295,7 @@ func _make_missions() -> void:
 		var k := base_k + 1 + j
 		missions.append({
 			"name": FINAL_MISSIONS[j][0],
-			"soldiers": 50,
+			"soldiers": ENEMY_MAX_SOLDIERS,
 			"tanks": 12,
 			"mines": mini(130, 50 + 3 * k),
 			"grad": maxf(9.0, 22.0 - k * 0.5),
@@ -308,7 +310,7 @@ func _make_missions() -> void:
 		var k := base_k + FINAL_MISSIONS.size() + 1 + j
 		missions.append({
 			"name": ELITE_MISSION_NAMES[j],
-			"soldiers": 50,
+			"soldiers": ENEMY_MAX_SOLDIERS,
 			"tanks": 12,
 			"mines": mini(140, 50 + 3 * k),
 			"grad": maxf(8.0, 22.0 - k * 0.5),
@@ -538,16 +540,20 @@ func _start_battle() -> void:
 	var tank_hp_k := 1.0 + 0.2 * level("tank")
 	var tank_dmg_k := 1.0 + 0.15 * level("tank_dmg")
 
-	# Наши: 20 бойцов (по 10 в окопе) и 5 танков.
+	# Наши: 40 бойцов (по 20 в окопе), танков — столько же, сколько у врага.
 	var step := (TRENCH_BOTTOM - TRENCH_TOP) / SOLDIERS_PER_TRENCH
 	for x in TRENCHES[0]:
 		for i in SOLDIERS_PER_TRENCH:
 			soldiers.append(_make_soldier(Vector2(x, TRENCH_TOP + step * (i + 0.5)), 0))
 	# Наши солдаты — индексы 0..19 (0..9 — окоп x=300, 10..19 — окоп x=450).
-	_set_kind(soldiers[3], "sniper", "Артём")
-	_set_kind(soldiers[14], "mg", "Максим")
-	_set_kind(soldiers[16], "medic", "Андрей")
-	for i in [6, 11, 18]:
+	# Индексы: 0..19 — первый окоп (x=300), 20..39 — второй (x=450).
+	_set_kind(soldiers[7], "sniper", "Артём")
+	_set_kind(soldiers[28], "mg", "Максим")
+	_set_kind(soldiers[32], "medic", "Андрей")
+	_set_kind(soldiers[12], "sniper", "")
+	_set_kind(soldiers[24], "mg", "")
+	_set_kind(soldiers[17], "medic", "")
+	for i in [3, 14, 21, 30, 37]:
 		_set_kind(soldiers[i], "bazooka", "")
 	for s in soldiers:
 		s["hp"] = float(s["hp"]) * hp_k
@@ -589,7 +595,7 @@ func _start_battle() -> void:
 		s["dmg"] = float(s["dmg"]) * elite
 
 	for team in 2:
-		var n_tanks := TANKS_PER_SIDE if team == 0 else int(cfg.get("tanks", 5))
+		var n_tanks := clampi(int(cfg.get("tanks", 5)), 1, TANKS_PER_SIDE)
 		for i in n_tanks:
 			var tx := 650.0 if team == 0 else 2950.0
 			var a := 0.0 if team == 0 else PI
@@ -621,7 +627,11 @@ func _start_battle() -> void:
 				"ang": a,
 				"tur": a,
 			})
-	var sasha: Dictionary = tanks[5]
+	var n_our_tanks := 0
+	for t in tanks:
+		if int(t["team"]) == 0:
+			n_our_tanks += 1
+	var sasha: Dictionary = tanks[n_our_tanks / 2]
 	sasha["hero"] = "Саша"
 	var sasha_k := tank_hp_k * (1.0 + 0.25 * level("sasha"))
 	sasha["hp"] = 450.0 * sasha_k
@@ -1844,9 +1854,11 @@ func _draw_snowman(c: CanvasItem, p: Vector2, s: float) -> void:
 
 
 func _draw_garlands() -> void:
-	# Мигающие гирлянды вдоль окопов.
+	# Мигающие гирлянды вдоль окопов: огоньки собираются по цветам и рисуются пачками.
 	var view := get_view_rect().grow(40.0)
 	var cols := [Color(1.0, 0.2, 0.2), Color(1.0, 0.85, 0.2), Color(0.3, 0.7, 1.0), Color(0.3, 1.0, 0.4)]
+	var on_pts: Array = [PackedVector2Array(), PackedVector2Array(), PackedVector2Array(), PackedVector2Array()]
+	var off_pts := PackedVector2Array()
 	var phase := int(t_total * 2.5)
 	for team in 2:
 		for x in TRENCHES[team]:
@@ -1856,28 +1868,41 @@ func _draw_garlands() -> void:
 			while y < TRENCH_BOTTOM + 20.0:
 				var p := Vector2(gx + sin(y * 0.05) * 4.0, y)
 				if view.has_point(p):
-					var on := (i + phase) % 3 != 0
-					var col: Color = cols[i % 4]
-					if on:
-						draw_circle(p, 9.0, Color(col.r, col.g, col.b, 0.25))
-						draw_circle(p, 4.5, col)
+					if (i + phase) % 3 != 0:
+						var arr: PackedVector2Array = on_pts[i % 4]
+						arr.append(p - Vector2(4.5, 0))
+						arr.append(p + Vector2(4.5, 0))
+						on_pts[i % 4] = arr
 					else:
-						draw_circle(p, 4.0, col.darkened(0.6))
+						off_pts.append(p - Vector2(3.5, 0))
+						off_pts.append(p + Vector2(3.5, 0))
 				y += 36.0
 				i += 1
+	for k in 4:
+		var arr: PackedVector2Array = on_pts[k]
+		if arr.size() >= 2:
+			var col: Color = cols[k]
+			draw_multiline(arr, Color(col.r, col.g, col.b, 0.3), 16.0)
+			draw_multiline(arr, col, 8.0)
+	if off_pts.size() >= 2:
+		draw_multiline(off_pts, Color(0.25, 0.22, 0.2), 6.0)
 
 
 func _draw_light_snow() -> void:
-	# Лёгкий снежок во всех миссиях (в метель и снег — свой, сильнее).
+	# Лёгкий снежок поверх гололёда. Все снежинки — одной командой рисования.
 	var weather: String = theme["weather"]
-	if weather == "snow" or weather == "blizzard" or weather == "hail":
+	if weather != "ice":
 		return
 	var v := get_view_rect()
 	var sz := 3.5 / cam.zoom.x
-	for i in 110:
+	var pts := PackedVector2Array()
+	for i in 90:
 		var x := fmod(i * 131.7 + sin(t_total * 0.7 + i) * 25.0 + t_total * 12.0 + 1000.0, v.size.x)
 		var y := fmod(i * 71.9 + t_total * 55.0, v.size.y)
-		draw_rect(Rect2(v.position + Vector2(x, y), Vector2(sz, sz)), Color(1, 1, 1, 0.75))
+		var p := v.position + Vector2(x, y)
+		pts.append(p)
+		pts.append(p + Vector2(sz, 0))
+	draw_multiline(pts, Color(1, 1, 1, 0.75), sz)
 
 
 func _update_fx(dt: float) -> void:
@@ -2113,10 +2138,15 @@ func _draw() -> void:
 	if not in_battle:
 		return
 	var view := get_view_rect().grow(160.0)
+	# Когда карта отдалена, бойцы и танки рисуются упрощённо — их всё равно не разглядеть.
+	lod = cam.zoom.x < 0.5
 	_draw_garlands()
 	for t in tanks:
 		if t["alive"] and view.has_point(t["pos"]):
-			_draw_tank_on(self, t, false)
+			if lod:
+				_draw_tank_lod(t)
+			else:
+				_draw_tank_on(self, t, false)
 	for s in soldiers:
 		if s["alive"] and view.has_point(s["pos"]):
 			_draw_soldier(s)
@@ -2136,9 +2166,7 @@ func _draw() -> void:
 
 	_draw_weather_tint()
 
-	for b in shots:
-		if view.has_point(b["pos"]):
-			_draw_shot(b)
+	_draw_shots_batched(view)
 	for f in flashes:
 		draw_circle(f["pos"], f["r"], Color(1.0, 0.85, 0.3, 0.9))
 
@@ -2214,71 +2242,40 @@ func _draw_weather_tint() -> void:
 
 
 func _draw_weather() -> void:
+	# Снег, буря и град. Все частицы рисуются пачками (draw_multiline) — это в разы быстрее,
+	# чем сотни отдельных кружков и квадратиков.
 	var weather: String = theme["weather"]
-	if weather == "":
-		return
 	var v := get_view_rect()
 	var w := v.size.x
 	var h := v.size.y
 	var z := cam.zoom.x
-	if weather == "rain" or weather == "storm":
-		var col := Color(0.75, 0.8, 0.9, 0.35)
-		var n := 150 if weather == "rain" else 200
-		for i in n:
-			var x := fmod(i * 97.31 + t_total * 80.0, w)
-			var y := fmod(i * 53.77 + t_total * 900.0, h)
-			var p := v.position + Vector2(x, y)
-			draw_line(p, p + Vector2(-7, 22) / z, col, 1.5 / z)
-		if weather == "storm":
-			# Молния: короткие вспышки на весь экран раз в несколько секунд.
-			var ph := fmod(t_total, 6.3)
-			if ph < 0.10 or (ph > 0.22 and ph < 0.30):
-				draw_rect(v, Color(0.9, 0.92, 1.0, 0.45))
-	elif weather == "hail":
-		# Град: крупные льдинки летят быстро и чуть наискось, на земле — отскоки.
+	if weather == "hail":
+		var streaks := PackedVector2Array()
+		var pellets := PackedVector2Array()
 		var sz := 5.0 / z
-		for i in 160:
+		for i in 140:
 			var x := fmod(i * 97.31 + t_total * 140.0, w)
 			var y := fmod(i * 53.77 + t_total * 1100.0, h)
 			var p := v.position + Vector2(x, y)
-			draw_line(p, p + Vector2(-3, 10) / z, Color(0.9, 0.95, 1.0, 0.35), 2.0 / z)
-			draw_circle(p, sz * 0.6, Color(0.95, 0.98, 1.0, 0.9))
-		for i in 40:
-			var k := fmod(t_total * 3.0 + i * 0.37, 1.0)
-			var bp := v.position + Vector2(fmod(i * 211.3, w), fmod(i * 137.9, h))
-			draw_arc(bp, (3.0 + 10.0 * k) / z, 0.0, TAU, 10, Color(1, 1, 1, 0.5 * (1.0 - k)), 1.5 / z)
+			streaks.append(p)
+			streaks.append(p + Vector2(-3, 10) / z)
+			pellets.append(p)
+			pellets.append(p + Vector2(sz * 0.8, 0))
+		draw_multiline(streaks, Color(0.9, 0.95, 1.0, 0.35), 2.0 / z)
+		draw_multiline(pellets, Color(0.95, 0.98, 1.0, 0.9), sz * 0.8)
 	elif weather == "snow" or weather == "blizzard":
 		var sz := 4.0 / z
-		var n := 170 if weather == "snow" else 300
+		var n := 150 if weather == "snow" else 240
 		var wind := 18.0 if weather == "snow" else 260.0
 		var fall := 70.0 if weather == "snow" else 160.0
+		var pts := PackedVector2Array()
 		for i in n:
 			var x := fmod(i * 97.31 + sin(t_total * 0.8 + i) * 20.0 + t_total * wind + 1000.0, w)
 			var y := fmod(i * 61.13 + t_total * fall, h)
-			draw_rect(Rect2(v.position + Vector2(x, y), Vector2(sz, sz)), Color(1, 1, 1, 0.8))
-	elif weather == "leaves":
-		var cols := [Color(0.85, 0.45, 0.10, 0.9), Color(0.95, 0.70, 0.20, 0.9), Color(0.70, 0.22, 0.08, 0.9)]
-		var sz := 7.0 / z
-		for i in 60:
-			var x := fmod(i * 97.31 + sin(t_total * 1.3 + i) * 40.0 + t_total * 35.0 + 1000.0, w)
-			var y := fmod(i * 61.13 + t_total * 45.0, h)
 			var p := v.position + Vector2(x, y)
-			draw_set_transform(p, t_total * 2.0 + i, Vector2.ONE)
-			draw_rect(Rect2(-sz / 2.0, -sz / 4.0, sz, sz / 2.0), cols[i % 3])
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	elif weather == "fog":
-		# Плывущие клубы тумана.
-		for i in 14:
-			var x := fmod(i * 331.7 + t_total * 25.0, w + 600.0) - 300.0
-			var y := fmod(i * 173.3, h)
-			draw_circle(v.position + Vector2(x, y), (180.0 + (i % 4) * 60.0) / z, Color(0.85, 0.87, 0.88, 0.12))
-	elif weather == "sandstorm":
-		var col := Color(0.92, 0.78, 0.50, 0.45)
-		for i in 160:
-			var x := fmod(i * 97.31 + t_total * 520.0, w)
-			var y := fmod(i * 53.77 + sin(t_total + i) * 10.0, h)
-			var p := v.position + Vector2(x, y)
-			draw_line(p, p + Vector2(28, 3) / z, col, 2.0 / z)
+			pts.append(p)
+			pts.append(p + Vector2(sz, 0))
+		draw_multiline(pts, Color(1, 1, 1, 0.8), sz)
 
 
 func _draw_trench(c: CanvasItem, x: float, team: int) -> void:
@@ -2319,6 +2316,13 @@ func _draw_soldier(s: Dictionary) -> void:
 	var p: Vector2 = s["pos"]
 	var team: int = s["team"]
 	var kind: String = s["kind"]
+	if lod:
+		draw_circle(p, 11.0, COL_UNIFORM)
+		draw_circle(p, 7.0, Color(0.85, 0.1, 0.1) if team == 0 else COL_HELMET)
+		draw_rect(Rect2(p + Vector2(-3, 7), Vector2(6, 6)), COL_TEAM[team])
+		if s["hero"] != "":
+			draw_arc(p, 18.0, 0.0, TAU, 12, Color(1, 1, 1, 0.75), 3.0)
+		return
 	draw_circle(p + Vector2(3, 4), 13.0, Color(0, 0, 0, 0.22))
 	if s["hero"] != "":
 		draw_arc(p, 18.0, 0.0, TAU, 24, Color(1, 1, 1, 0.75), 2.0)
@@ -2358,6 +2362,43 @@ func _draw_soldier(s: Dictionary) -> void:
 		draw_rect(Rect2(-13, -1, 7, 2), Color(0.85, 0.1, 0.1))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	_draw_hp(p + Vector2(0, -20), s, 26.0)
+
+
+func _draw_tank_lod(t: Dictionary) -> void:
+	# Упрощённый танк для дальнего вида: корпус, гусеницы, башня, ствол, полоса.
+	var pos: Vector2 = t["pos"]
+	var team: int = t["team"]
+	var body := Color(0.34, 0.39, 0.25) if team == 0 else Color(0.36, 0.36, 0.30)
+	if float(t["hurt"]) > 0.0:
+		body = body.lerp(Color.WHITE, 0.4)
+	draw_set_transform(pos, float(t["ang"]), Vector2(TANK_S, TANK_S))
+	draw_rect(Rect2(-56, -31, 112, 62), Color(0.13, 0.13, 0.12))
+	draw_rect(Rect2(-50, -17, 100, 34), body)
+	draw_set_transform(pos + Vector2(-4, 0).rotated(float(t["ang"])) * TANK_S, float(t["tur"]), Vector2(TANK_S, TANK_S))
+	draw_rect(Rect2(14, -4, 80, 8), body.darkened(0.3))
+	draw_colored_polygon(tank_turret, body.lightened(0.06))
+	draw_rect(Rect2(-20, -14, 5, 28), Color(1.0, 0.85, 0.1) if team == 0 else Color(0.9, 0.15, 0.1))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var k := float(t["hp"]) / float(t["max_hp"])
+	if k < 0.999:
+		_draw_bar(pos + Vector2(0, -42), k, 60.0, Color(0.3, 0.9, 0.3) if k > 0.4 else Color(0.95, 0.3, 0.2))
+
+
+func _draw_shots_batched(view: Rect2) -> void:
+	# Все пули — одной командой рисования, снаряды и ракеты — по отдельности (их мало).
+	var lines := PackedVector2Array()
+	for b in shots:
+		var p: Vector2 = b["pos"]
+		if not view.has_point(p):
+			continue
+		if b["kind"] == "bullet":
+			var vel: Vector2 = b["vel"]
+			lines.append(p)
+			lines.append(p - vel.normalized() * 10.0)
+		else:
+			_draw_shot(b)
+	if lines.size() >= 2:
+		draw_multiline(lines, Color(1.0, 0.9, 0.5), 2.0)
 
 
 func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:

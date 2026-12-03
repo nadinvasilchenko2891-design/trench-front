@@ -12,7 +12,8 @@ var bar: HBoxContainer
 var cmd_btn: Button
 var end_box: HBoxContainer
 var mm_bg: Control  # мини-карта: местность (рисуется редко)
-var mm_units: Control  # мини-карта: бойцы и танки (каждый кадр)
+var mm_units: Control  # мини-карта: бойцы и танки
+var mm_timer := 0.0
 
 
 func _ready() -> void:
@@ -83,7 +84,10 @@ func _process(_delta: float) -> void:
 	mm_bg.size = mr.size
 	mm_units.position = mr.position
 	mm_units.size = mr.size
-	if visible:
+	# Мини-карту с бойцами обновляем 10 раз в секунду — этого хватает глазу.
+	mm_timer -= _delta
+	if visible and mm_timer <= 0.0:
+		mm_timer = 0.1
 		mm_units.queue_redraw()
 	var fighting: bool = main.winner == -1
 	var driving: bool = main.drive
