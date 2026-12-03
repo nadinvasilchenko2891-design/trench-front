@@ -157,7 +157,7 @@ func rebuild() -> void:
 	var title := _label("ОКОПНЫЙ ФРОНТ", 44, Color(1.0, 0.85, 0.35))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(title)
-	var sub := _label("С Новым годом, боец!  Подарок за каждый вражеский танк", 22, Color(1.0, 0.45, 0.45))
+	var sub := _label("С Новым годом, боец!  Подарок за каждый 5-й подбитый танк врага", 22, Color(1.0, 0.45, 0.45))
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(sub)
 

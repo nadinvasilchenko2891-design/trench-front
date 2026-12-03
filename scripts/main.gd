@@ -179,6 +179,9 @@ var perf_us := 0
 var perf_frames := 0
 var gifts: Array = []
 var rage_t := 0.0  # «новогодняя ярость» из подарка: урон ×1.5
+var tanks_killed := 0  # сколько вражеских танков подбито в этом бою
+const GIFT_EVERY := 5  # подарок за каждый 5-й подбитый танк
+var gift_every := GIFT_EVERY
 var trees: Array = []
 var swamp_grid := PackedByteArray()
 var sw_w := 0
@@ -544,6 +547,7 @@ func _start_battle() -> void:
 	touches.clear()
 	gifts.clear()
 	rage_t = 0.0
+	tanks_killed = 0
 	decals_dirty = true
 	_make_terrain()
 	var enemy_grad := float(cfg.get("grad", 0.0))
@@ -665,7 +669,7 @@ func _start_battle() -> void:
 
 	cam.zoom = Vector2.ONE * 0.6
 	cam.position = Vector2(1000, 1000)
-	_say("Миссия %d: %s — %s. С Новым годом! За каждый танк врага — подарок" % [mission_idx + 1, cfg.get("name", ""), theme["name"]])
+	_say("Миссия %d: %s — %s. С Новым годом! За каждый 5-й танк врага — подарок" % [mission_idx + 1, cfg.get("name", ""), theme["name"]])
 
 
 func grad_reload() -> float:
@@ -1594,7 +1598,9 @@ func _damage(u: Dictionary, dmg: float, kind: String) -> void:
 	if u["tank"]:
 		booms.append({"pos": u["pos"], "t": 0.0, "r": 90.0})
 		if int(u["team"]) == 1:
-			_spawn_gift(u["pos"])
+			tanks_killed += 1
+			if tanks_killed % GIFT_EVERY == 0:
+				_spawn_gift(u["pos"])
 		if u["team"] == 0:
 			_say("Наш танк подбит!" if u["hero"] == "" else "Танк Саши подбит!")
 	if is_same(u, selected):
