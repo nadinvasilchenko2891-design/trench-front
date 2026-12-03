@@ -1754,17 +1754,90 @@ func _draw_xmas_tree(c: CanvasItem, p: Vector2, s: float) -> void:
 
 
 func _draw_xmas_static(c: CanvasItem) -> void:
-	# Ёлки в тылу у обеих сторон и снежные пятна на земле — рисуются один раз.
+	# Новогодняя карта: снег на земле, сугробы у окопов, ёлки и снеговики по всему полю.
+	# Всё рисуется один раз за миссию в фоновом слое, на скорость игры не влияет.
+	var r := RandomNumberGenerator.new()
+	r.seed = 99 + mission_idx
+	# Снежный покров пятнами (на зимних картах земля и так белая).
 	if theme["obstacle"] != "ice":
-		var r := RandomNumberGenerator.new()
-		r.seed = 99 + mission_idx
-		for i in 40:
+		for i in 110:
 			var sp := Vector2(r.randf_range(0, WORLD.x), r.randf_range(0, WORLD.y))
-			c.draw_circle(sp, r.randf_range(15.0, 45.0), Color(1, 1, 1, 0.22))
+			var sr := r.randf_range(20.0, 60.0)
+			c.draw_circle(sp, sr, Color(1, 1, 1, 0.28))
+			c.draw_circle(sp + Vector2(sr * 0.3, -sr * 0.2), sr * 0.6, Color(1, 1, 1, 0.25))
+	# Сугробы вдоль окопов.
+	for team in 2:
+		for x in TRENCHES[team]:
+			var back := float(x) + (TRENCH_WIDTH / 2.0 + 14.0) * (-1.0 if team == 0 else 1.0)
+			var y := TRENCH_TOP - 20.0
+			while y < TRENCH_BOTTOM + 20.0:
+				c.draw_circle(Vector2(back + r.randf_range(-4.0, 4.0), y), r.randf_range(9.0, 14.0), Color(0.95, 0.97, 1.0, 0.9))
+				y += 22.0
+	# Ёлки в тылу у обеих сторон.
 	for y in [260.0, 700.0, 1300.0, 1740.0]:
 		_draw_xmas_tree(c, Vector2(90.0, float(y)), 1.2)
 		_draw_xmas_tree(c, Vector2(WORLD.x - 90.0, float(y)), 1.2)
-	_draw_xmas_tree(c, Vector2(150.0, 1000.0 - 130.0), 1.6)
+	_draw_xmas_tree(c, Vector2(150.0, 870.0), 1.6)
+	# Ёлки и снеговики на поле боя — только на сухих местах, не в болоте и не у окопов.
+	var placed: Array = []
+	var trees_left := 14
+	var men_left := 10
+	var tries := 0
+	while (trees_left > 0 or men_left > 0) and tries < 400:
+		tries += 1
+		var p := Vector2(r.randf_range(560.0, WORLD.x - 560.0), r.randf_range(120.0, WORLD.y - 120.0))
+		if _in_swamp(p) or _in_swamp(p + Vector2(0, 40)):
+			continue
+		var free := true
+		for q in placed:
+			if p.distance_to(q) < 170.0:
+				free = false
+				break
+		if not free:
+			continue
+		placed.append(p)
+		if trees_left > 0 and (men_left == 0 or tries % 2 == 0):
+			_draw_xmas_tree(c, p, r.randf_range(0.9, 1.3))
+			trees_left -= 1
+		else:
+			_draw_snowman(c, p, r.randf_range(0.9, 1.2))
+			men_left -= 1
+	# Снеговик у нашего штаба.
+	_draw_snowman(c, Vector2(240.0, 1180.0), 1.3)
+
+
+func _draw_snowman(c: CanvasItem, p: Vector2, s: float) -> void:
+	# Снеговик: три снежных кома, ведро на голове, нос-морковка, глаза, шарф и руки-ветки.
+	c.draw_circle(p + Vector2(10, 14) * s, 24.0 * s, Color(0, 0, 0, 0.18))
+	var snow := Color(0.97, 0.98, 1.0)
+	var shade := Color(0.80, 0.85, 0.93)
+	c.draw_circle(p + Vector2(0, 10) * s, 22.0 * s, shade)
+	c.draw_circle(p + Vector2(-2, 8) * s, 20.0 * s, snow)
+	# Руки-ветки.
+	var stick := Color(0.40, 0.26, 0.12)
+	c.draw_line(p + Vector2(-14, -12) * s, p + Vector2(-34, -26) * s, stick, 3.0 * s)
+	c.draw_line(p + Vector2(-28, -22) * s, p + Vector2(-32, -32) * s, stick, 2.0 * s)
+	c.draw_line(p + Vector2(14, -12) * s, p + Vector2(34, -24) * s, stick, 3.0 * s)
+	c.draw_line(p + Vector2(28, -20) * s, p + Vector2(34, -30) * s, stick, 2.0 * s)
+	c.draw_circle(p + Vector2(0, -14) * s, 15.0 * s, shade)
+	c.draw_circle(p + Vector2(-1.5, -15.5) * s, 13.5 * s, snow)
+	# Пуговицы.
+	for i in 3:
+		c.draw_circle(p + Vector2(0, -22 + i * 7) * s, 1.8 * s, Color(0.1, 0.1, 0.1))
+	# Шарф.
+	c.draw_rect(Rect2(p + Vector2(-11, -31) * s, Vector2(22, 5) * s), Color(0.85, 0.12, 0.12))
+	c.draw_rect(Rect2(p + Vector2(6, -30) * s, Vector2(5, 12) * s), Color(0.85, 0.12, 0.12))
+	# Голова.
+	c.draw_circle(p + Vector2(0, -40) * s, 11.0 * s, shade)
+	c.draw_circle(p + Vector2(-1, -41) * s, 10.0 * s, snow)
+	c.draw_circle(p + Vector2(-4, -43) * s, 1.6 * s, Color(0.1, 0.1, 0.1))
+	c.draw_circle(p + Vector2(3, -43) * s, 1.6 * s, Color(0.1, 0.1, 0.1))
+	var nose := PackedVector2Array([p + Vector2(-1, -40) * s, p + Vector2(-1, -37) * s, p + Vector2(10, -38) * s])
+	c.draw_colored_polygon(nose, Color(1.0, 0.5, 0.1))
+	# Ведро.
+	var bucket := PackedVector2Array([p + Vector2(-9, -49) * s, p + Vector2(9, -49) * s, p + Vector2(7, -61) * s, p + Vector2(-7, -61) * s])
+	c.draw_colored_polygon(bucket, Color(0.35, 0.40, 0.55))
+	c.draw_rect(Rect2(p + Vector2(-10, -50) * s, Vector2(20, 3) * s), Color(0.25, 0.28, 0.40))
 
 
 func _draw_garlands() -> void:
@@ -1798,7 +1871,7 @@ func _draw_light_snow() -> void:
 		return
 	var v := get_view_rect()
 	var sz := 3.5 / cam.zoom.x
-	for i in 70:
+	for i in 110:
 		var x := fmod(i * 131.7 + sin(t_total * 0.7 + i) * 25.0 + t_total * 12.0 + 1000.0, v.size.x)
 		var y := fmod(i * 71.9 + t_total * 55.0, v.size.y)
 		draw_rect(Rect2(v.position + Vector2(x, y), Vector2(sz, sz)), Color(1, 1, 1, 0.75))
