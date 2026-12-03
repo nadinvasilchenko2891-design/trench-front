@@ -208,6 +208,7 @@ var pinch_dist := 0.0
 var press_pos := Vector2.ZERO
 
 var menu
+var minigame
 var in_battle := false
 var mission_idx := 0
 var cfg: Dictionary = {}
@@ -253,6 +254,13 @@ func _ready() -> void:
 	menu = preload("res://scripts/menu.gd").new()
 	menu.main = self
 	menu_layer.add_child(menu)
+	# Новогодние мини-игры — свой слой поверх меню.
+	var mg_layer := CanvasLayer.new()
+	mg_layer.layer = 3
+	add_child(mg_layer)
+	minigame = preload("res://scripts/minigames.gd").new()
+	minigame.main = self
+	mg_layer.add_child(minigame)
 	if smoke:
 		save_data = _new_save()
 		save_data["coins"] = 5000
@@ -265,7 +273,8 @@ func _ready() -> void:
 		menu._turn("u", 2)
 		menu._turn("u", -1)
 		print("SMOKE: меню ок, миссий ", missions.size(), ", прокачек ", UPGRADES.size())
-		start_mission(0)
+		menu.set_page("minigames")
+		start_minigame("catch")
 	else:
 		go_menu()
 
@@ -344,7 +353,7 @@ func _new_save() -> Dictionary:
 	var up := {}
 	for u in UPGRADES:
 		up[u["id"]] = 0
-	return {"coins": 0, "up": up, "done": {}}
+	return {"coins": 0, "up": up, "done": {}, "mg_best": {}}
 
 
 func _load_save() -> void:
@@ -366,6 +375,10 @@ func _load_save() -> void:
 	if done_in is Dictionary:
 		for k in done_in.keys():
 			save_data["done"][str(k)] = true
+	var best_in = d.get("mg_best", {})
+	if best_in is Dictionary:
+		for k in best_in.keys():
+			save_data["mg_best"][str(k)] = int(best_in[k])
 
 
 func write_save() -> void:
@@ -415,6 +428,39 @@ func start_mission(i: int) -> void:
 
 func retry() -> void:
 	start_mission(mission_idx)
+
+
+func start_minigame(id: String) -> void:
+	in_battle = false
+	hud.visible = false
+	menu.visible = false
+	minigame.start(id)
+
+
+func finish_minigame(id: String, reward: int) -> void:
+	# Награда за мини-игру — монеты, сразу в копилку.
+	save_data["coins"] = coins() + reward
+	if reward > minigame_best(id):
+		save_data["mg_best"][id] = reward
+	write_save()
+	if smoke:
+		print("SMOKE: мини-игра %s, награда %d монет" % [id, reward])
+		var order := ["catch", "snowball", "memory"]
+		var next := order.find(id) + 1
+		if next < order.size():
+			call_deferred("start_minigame", order[next])
+		else:
+			minigame.visible = false
+			call_deferred("start_mission", 0)
+
+
+func minigame_best(id: String) -> int:
+	return int(save_data["mg_best"].get(id, 0))
+
+
+func close_minigame() -> void:
+	minigame.visible = false
+	go_menu()
 
 
 func go_menu() -> void:

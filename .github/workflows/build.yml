@@ -35,8 +35,14 @@ jobs:
 
       - name: Проверка кода
         run: |
-          godot --headless --quit-after 5000 -- --smoke 2>&1 | tee check.log
+          godot --headless --quit-after 8000 -- --smoke 2>&1 | tee check.log
           grep "SMOKE: бой окончен" check.log || echo "::warning::Бой не закончился за время проверки"
+          for g in catch snowball memory; do
+            if ! grep -q "SMOKE: мини-игра $g" check.log; then
+              echo "::error::Мини-игра $g не прошла проверку"
+              exit 1
+            fi
+          done
           if ! grep -q "ок, миссия 38" check.log; then
             echo "::error::Проверка не дошла до миссии 38"
             exit 1

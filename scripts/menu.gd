@@ -174,9 +174,15 @@ func rebuild() -> void:
 	b_u.modulate = Color(1.0, 0.85, 0.3) if page == "upgrades" else Color.WHITE
 	b_u.pressed.connect(set_page.bind("upgrades"))
 	top.add_child(b_u)
+	var b_g := _button("МИНИ-ИГРЫ", Vector2(220, 70), 24)
+	b_g.modulate = Color(1.0, 0.85, 0.3) if page == "minigames" else Color(0.75, 1.0, 0.75)
+	b_g.pressed.connect(set_page.bind("minigames"))
+	top.add_child(b_g)
 
 	if page == "missions":
 		_build_missions()
+	elif page == "minigames":
+		_build_minigames()
 	else:
 		_build_upgrades()
 	queue_redraw()
@@ -232,3 +238,35 @@ func _build_upgrades() -> void:
 		b.pressed.connect(_buy.bind(id))
 		row.add_child(b)
 	_pager("u", upage, total)
+
+
+func _build_minigames() -> void:
+	var head := _label("Новогодние мини-игры — награда монетами!", 26, Color(0.75, 1.0, 0.75))
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(head)
+	for id in ["catch", "snowball", "memory"]:
+		var info: Dictionary = _mg_info(id)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 20)
+		root.add_child(row)
+		var col := VBoxContainer.new()
+		col.custom_minimum_size = Vector2(760, 0)
+		row.add_child(col)
+		col.add_child(_label(info["name"], 28, Color(1.0, 0.85, 0.35)))
+		var d := _label(info["desc"], 18, Color(1, 1, 1, 0.85))
+		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		d.custom_minimum_size = Vector2(760, 0)
+		col.add_child(d)
+		col.add_child(_label("Награда: %s.  Лучшая: %d монет" % [info["pay"], main.minigame_best(id)], 18, Color(1.0, 0.85, 0.3)))
+		var b := _button("ИГРАТЬ", Vector2(220, 80), 26)
+		b.pressed.connect(Callable(main, "start_minigame").bind(id))
+		row.add_child(b)
+
+
+func _mg_info(id: String) -> Dictionary:
+	match id:
+		"catch":
+			return {"name": "Поймай подарки", "desc": "Двигай мешок пальцем. Подарок +1, звезда +3, уголь — минус жизнь. 45 секунд.", "pay": "4 монеты за очко"}
+		"snowball":
+			return {"name": "Снежки", "desc": "Нажимай на врагов, которые выглядывают из сугробов. Враг +1, снеговик −2. 30 секунд.", "pay": "5 монет за очко"}
+	return {"name": "Ёлочные игрушки", "desc": "Открывай карточки и находи пары одинаковых игрушек. Меньше ходов — больше монет.", "pay": "до 200 монет"}
