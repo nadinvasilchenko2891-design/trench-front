@@ -1050,12 +1050,13 @@ func _draw_snowflake(p: Vector2, r: float, col: Color, rot: float) -> void:
 	for a in 3:
 		var d := Vector2.from_angle(rot + a * PI / 3.0) * r
 		draw_line(p - d, p + d, col, maxf(2.0, r * 0.14))
-		for s in [-1.0, 1.0]:
-			var tip := p + d * 0.6 * s
+		for sv in [-1.0, 1.0]:
+			var sg: float = sv
+			var tip: Vector2 = p + d * 0.6 * sg
 			var br := Vector2.from_angle(rot + a * PI / 3.0 + 0.7) * r * 0.3
 			var br2 := Vector2.from_angle(rot + a * PI / 3.0 - 0.7) * r * 0.3
-			draw_line(tip, tip + br * s, col, maxf(1.5, r * 0.1))
-			draw_line(tip, tip + br2 * s, col, maxf(1.5, r * 0.1))
+			draw_line(tip, tip + br * sg, col, maxf(1.5, r * 0.1))
+			draw_line(tip, tip + br2 * sg, col, maxf(1.5, r * 0.1))
 	draw_circle(p, r * 0.18, col)
 
 
