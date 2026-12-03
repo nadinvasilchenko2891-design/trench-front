@@ -432,6 +432,18 @@ func retry() -> void:
 	start_mission(mission_idx)
 
 
+func _notification(what: int) -> void:
+	# Кнопка «Назад» на телефоне: из мини-игры и из боя — в меню, в меню — на миссии.
+	if what != NOTIFICATION_WM_GO_BACK_REQUEST:
+		return
+	if minigame != null and minigame.visible:
+		close_minigame()
+	elif in_battle:
+		go_menu()
+	elif menu != null:
+		menu.go_back()
+
+
 func start_minigame(id: String) -> void:
 	in_battle = false
 	hud.visible = false

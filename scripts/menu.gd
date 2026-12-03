@@ -7,7 +7,7 @@ var mpage := 0  # страница миссий
 var upage := 0  # страница прокачки
 const MISSIONS_PER_PAGE := 8
 const UPGRADES_PER_PAGE := 5
-const MINIGAMES_PER_PAGE := 4
+const MINIGAMES_PER_PAGE := 3
 var gpage := 0  # страница мини-игр
 var root: VBoxContainer
 
@@ -22,7 +22,7 @@ func _process(_delta: float) -> void:
 	size = get_viewport_rect().size
 	if root != null and is_instance_valid(root):
 		root.size = root.get_combined_minimum_size()
-		root.position = Vector2((size.x - root.size.x) / 2.0, maxf(10.0, (size.y - root.size.y) / 2.0))
+		root.position = Vector2((size.x - root.size.x) / 2.0, maxf(4.0, (size.y - root.size.y) / 2.0))
 	if visible:
 		queue_redraw()  # снег и гирлянды в меню анимированы
 
@@ -245,12 +245,14 @@ func _build_upgrades() -> void:
 
 
 func _build_minigames() -> void:
-	var head := _label("Новогодние мини-игры — награда монетами! В двух последних — секретный код", 24, Color(0.75, 1.0, 0.75))
+	var head := _label("Новогодние мини-игры — награда монетами! В двух последних — секретный код", 20, Color(0.75, 1.0, 0.75))
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(head)
 	var ids: Array = main.minigame.game_ids()
 	var total := _pages(ids.size(), MINIGAMES_PER_PAGE)
 	gpage = clampi(gpage, 0, total - 1)
+	# Листалка сверху, чтобы кнопки «НАЗАД» и «ДАЛЕЕ» всегда были видны.
+	_pager("g", gpage, total)
 	var first := gpage * MINIGAMES_PER_PAGE
 	for gi in range(first, mini(first + MINIGAMES_PER_PAGE, ids.size())):
 		var id: String = ids[gi]
@@ -272,4 +274,11 @@ func _build_minigames() -> void:
 		var b := _button("ИГРАТЬ", Vector2(200, 76), 26)
 		b.pressed.connect(Callable(main, "start_minigame").bind(id))
 		row.add_child(b)
-	_pager("g", gpage, total)
+
+
+func go_back() -> bool:
+	# Кнопка «Назад» телефона в меню: с прокачки и мини-игр — на миссии.
+	if page != "missions":
+		set_page("missions")
+		return true
+	return false
