@@ -167,6 +167,8 @@ func _draw() -> void:
 		draw_string(font, Vector2(0, 88), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x, 18, Color(1, 1, 1, 0.9))
 		if not main.drive:
 			draw_string(font, Vector2(20, 130), "Монеты в бою: +%d" % main.battle_coins, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.85, 0.3))
+		if main.rage_t > 0.0:
+			draw_string(font, Vector2(20, 160 if not main.drive else 220), "ЯРОСТЬ ×1.5: %d с" % ceili(main.rage_t), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0, 0.35, 0.2))
 		if main.message_t > 0.0:
 			var a := clampf(float(main.message_t), 0.0, 1.0)
 			draw_string(font, Vector2(0, 170), main.message, HORIZONTAL_ALIGNMENT_CENTER, size.x, 32, Color(1, 0.9, 0.4, a))

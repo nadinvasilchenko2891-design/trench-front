@@ -21,13 +21,66 @@ func _process(_delta: float) -> void:
 	if root != null and is_instance_valid(root):
 		root.size = root.get_combined_minimum_size()
 		root.position = Vector2((size.x - root.size.x) / 2.0, maxf(10.0, (size.y - root.size.y) / 2.0))
+	if visible:
+		queue_redraw()  # снег и гирлянды в меню анимированы
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.16, 0.14, 0.10))
-	# Простой фон: полоса окопа и силуэт танка.
-	draw_rect(Rect2(0, size.y - 90, size.x, 90), Color(0.26, 0.20, 0.13))
-	draw_rect(Rect2(0, size.y - 96, size.x, 10), Color(0.34, 0.27, 0.17))
+	# Новогоднее меню: ночное небо, снег, гирлянда, ёлка и сугробы.
+	var t := Time.get_ticks_msec() / 1000.0
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.08, 0.18))
+	draw_rect(Rect2(0, size.y * 0.55, size.x, size.y * 0.45), Color(0.07, 0.11, 0.24))
+	# Звёзды.
+	for i in 40:
+		var sp := Vector2(fmod(i * 233.7, size.x), fmod(i * 97.3, size.y * 0.5))
+		var tw := 0.4 + 0.6 * absf(sin(t * 1.5 + i))
+		draw_circle(sp, 1.6, Color(1, 1, 1, tw))
+	# Сугробы.
+	for i in 12:
+		var x := size.x * i / 11.0
+		draw_circle(Vector2(x, size.y + 20.0), 90.0 + (i % 3) * 25.0, Color(0.92, 0.95, 1.0))
+	# Ёлка справа.
+	_draw_tree(Vector2(size.x - 120.0, size.y - 150.0), 2.2, t)
+	_draw_tree(Vector2(110.0, size.y - 120.0), 1.5, t + 1.0)
+	# Гирлянда сверху.
+	var cols := [Color(1.0, 0.2, 0.2), Color(1.0, 0.85, 0.2), Color(0.3, 0.7, 1.0), Color(0.3, 1.0, 0.4)]
+	var prev := Vector2(0, 8)
+	var phase := int(t * 3.0)
+	var n := int(size.x / 40.0) + 1
+	for i in n:
+		var p := Vector2(i * 40.0, 10.0 + sin(i * 0.8) * 8.0 + 10.0)
+		draw_line(prev, p, Color(0.15, 0.25, 0.15), 2.0)
+		prev = p
+		var col: Color = cols[i % 4]
+		if (i + phase) % 3 != 0:
+			draw_circle(p + Vector2(0, 7), 10.0, Color(col.r, col.g, col.b, 0.25))
+			draw_circle(p + Vector2(0, 7), 5.0, col)
+		else:
+			draw_circle(p + Vector2(0, 7), 4.5, col.darkened(0.6))
+	# Снег.
+	for i in 120:
+		var x := fmod(i * 131.7 + sin(t * 0.7 + i) * 25.0 + t * 15.0 + 1000.0, size.x)
+		var y := fmod(i * 71.9 + t * 45.0, size.y)
+		draw_circle(Vector2(x, y), 2.0 + (i % 3), Color(1, 1, 1, 0.85))
+
+
+func _draw_tree(p: Vector2, s: float, t: float) -> void:
+	draw_rect(Rect2(p + Vector2(-8, 22) * s, Vector2(16, 18) * s), Color(0.40, 0.25, 0.12))
+	for i in 3:
+		var w := (46.0 - i * 12.0) * s
+		var y0 := p.y + (26.0 - i * 22.0) * s
+		var tri := PackedVector2Array([Vector2(p.x - w, y0), Vector2(p.x + w, y0), Vector2(p.x, y0 - 38.0 * s)])
+		draw_colored_polygon(tri, Color(0.10, 0.45 + i * 0.05, 0.20))
+	var cols := [Color(0.95, 0.2, 0.2), Color(1.0, 0.85, 0.2), Color(0.3, 0.6, 1.0), Color(0.9, 0.4, 0.9)]
+	for i in 12:
+		var yy := p.y + (16.0 - (i % 3) * 21.0) * s
+		var xx := p.x + sin(i * 2.3) * (28.0 - (i % 3) * 8.0) * s
+		var on := 0.5 + 0.5 * sin(t * 4.0 + i)
+		var col: Color = cols[i % 4]
+		draw_circle(Vector2(xx, yy), 4.0 * s, col.lerp(Color.WHITE, on * 0.4))
+	var star := p + Vector2(0, -60) * s
+	draw_circle(star, (9.0 + sin(t * 3.0)) * s, Color(1.0, 0.85, 0.2))
+	draw_circle(star, 4.0 * s, Color(1.0, 1.0, 0.8))
 
 
 func _label(text: String, font_size: int, col: Color = Color.WHITE) -> Label:
@@ -104,6 +157,9 @@ func rebuild() -> void:
 	var title := _label("ОКОПНЫЙ ФРОНТ", 44, Color(1.0, 0.85, 0.35))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(title)
+	var sub := _label("С Новым годом, боец!  Подарок за каждый вражеский танк", 22, Color(1.0, 0.45, 0.45))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(sub)
 
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 16)

@@ -177,6 +177,8 @@ var decals_dirty := true
 var decals_t := 0.0
 var perf_us := 0
 var perf_frames := 0
+var gifts: Array = []
+var rage_t := 0.0  # «новогодняя ярость» из подарка: урон ×1.5
 var trees: Array = []
 var swamp_grid := PackedByteArray()
 var sw_w := 0
@@ -540,6 +542,8 @@ func _start_battle() -> void:
 	fire_pending = false
 	aim_t = 0.0
 	touches.clear()
+	gifts.clear()
+	rage_t = 0.0
 	decals_dirty = true
 	_make_terrain()
 	var enemy_grad := float(cfg.get("grad", 0.0))
@@ -661,7 +665,7 @@ func _start_battle() -> void:
 
 	cam.zoom = Vector2.ONE * 0.6
 	cam.position = Vector2(1000, 1000)
-	_say("Миссия %d: %s — %s" % [mission_idx + 1, cfg.get("name", ""), theme["name"]])
+	_say("Миссия %d: %s — %s. С Новым годом! За каждый танк врага — подарок" % [mission_idx + 1, cfg.get("name", ""), theme["name"]])
 
 
 func grad_reload() -> float:
@@ -738,6 +742,7 @@ func _process(delta: float) -> void:
 		_update_tanks(dt)
 		_separate_tanks()
 		_separate_tanks()
+		_update_gifts(dt)
 		_update_grad(dt)
 	_rebuild_grid()
 	if winner == -1:
@@ -782,6 +787,7 @@ func _smoke_script() -> void:
 		[1.0, "tank"], [2.0, "squad"], [3.0, "grad"], [4.0, "bazooka"],
 		[5.0, "drive"], [6.0, "fire"], [7.0, "tapfire"], [9.0, "undrive"],
 		[10.0, "attack"], [14.0, "return"], [16.0, "attack"], [30.0, "grad"],
+		[11.0, "gift"], [15.0, "gifttap"], [17.0, "giftkinds"],
 	]
 	for p in plan:
 		var key := "%s_%s" % [p[0], p[1]]
@@ -811,6 +817,16 @@ func _smoke_script() -> void:
 			"undrive":
 				joy = Vector2.ZERO
 				toggle_drive()
+			"gift":
+				_spawn_gift(Vector2(1500, 1000))
+			"gifttap":
+				if not gifts.is_empty():
+					var gp: Vector2 = gifts[0]["pos"]
+					print("SMOKE: подарок нажат: ", _try_tap_gift(gp), ", монеты в бою ", battle_coins)
+			"giftkinds":
+				for gk in ["coins", "rage", "heal", "repair", "upgrade"]:
+					open_gift_kind(gk)
+				print("SMOKE: все подарки открыты, ярость ", rage_t, ", монеты ", battle_coins)
 			"attack":
 				order_attack()
 			"return":
@@ -916,6 +932,8 @@ func get_view_rect() -> Rect2:
 
 
 func _tap_world(p: Vector2) -> void:
+	if _try_tap_gift(p):
+		return
 	if drive:
 		aim_point = p
 		aim_t = 2.5
@@ -1556,6 +1574,8 @@ func _damage(u: Dictionary, dmg: float, kind: String) -> void:
 			k = 0.5
 	elif u["state"] == "trench":
 		k = 0.4 if kind == "grad" else 0.5
+	if rage_t > 0.0 and int(u["team"]) == 1 and kind != "mine":
+		k *= 1.5
 	u["hp"] = float(u["hp"]) - dmg * k
 	if u["tank"]:
 		u["hurt"] = 0.12
@@ -1573,10 +1593,209 @@ func _damage(u: Dictionary, dmg: float, kind: String) -> void:
 		joy_index = -1
 	if u["tank"]:
 		booms.append({"pos": u["pos"], "t": 0.0, "r": 90.0})
+		if int(u["team"]) == 1:
+			_spawn_gift(u["pos"])
 		if u["team"] == 0:
 			_say("Наш танк подбит!" if u["hero"] == "" else "Танк Саши подбит!")
 	if is_same(u, selected):
 		selected = {}
+
+
+# ================================================================ новогодние подарки
+
+const GIFT_FALL := 2.5  # сколько секунд подарок летит на парашюте
+const GIFT_LIFE := 45.0  # сколько секунд лежит на земле
+const GIFT_KINDS := ["coins", "coins", "coins", "rage", "heal", "repair", "upgrade"]
+
+
+func _spawn_gift(pos: Vector2) -> void:
+	gifts.append({
+		"pos": pos + Vector2(rng.randf_range(-30.0, 30.0), rng.randf_range(-30.0, 30.0)),
+		"t": 0.0,
+		"alive": true,
+		"col": rng.randi() % 3,
+	})
+	_say("С неба летит подарок!")
+
+
+func _gift_landed(g: Dictionary) -> bool:
+	return float(g["t"]) >= GIFT_FALL
+
+
+func _update_gifts(dt: float) -> void:
+	rage_t = maxf(0.0, rage_t - dt)
+	var keep: Array = []
+	for g in gifts:
+		if not g["alive"]:
+			continue
+		g["t"] = float(g["t"]) + dt
+		if float(g["t"]) > GIFT_FALL + GIFT_LIFE:
+			continue
+		if _gift_landed(g):
+			# Подарок забирает любой наш боец или танк, который подойдёт к нему.
+			var gp: Vector2 = g["pos"]
+			for u in units:
+				if u["alive"] and int(u["team"]) == 0:
+					var r := 55.0 if u["tank"] else 35.0
+					if gp.distance_to(u["pos"]) < r:
+						_open_gift(g)
+						break
+		if g["alive"]:
+			keep.append(g)
+	gifts = keep
+
+
+func _try_tap_gift(p: Vector2) -> bool:
+	var tol := 70.0 / cam.zoom.x
+	for g in gifts:
+		if g["alive"] and _gift_landed(g) and p.distance_to(g["pos"]) < tol:
+			_open_gift(g)
+			return true
+	return false
+
+
+func _open_gift(g: Dictionary) -> void:
+	g["alive"] = false
+	booms.append({"pos": g["pos"], "t": 0.3, "r": 40.0})
+	var kind: String = GIFT_KINDS[rng.randi() % GIFT_KINDS.size()]
+	open_gift_kind(kind)
+
+
+func open_gift_kind(kind: String) -> void:
+	match kind:
+		"coins":
+			var n := rng.randi_range(30, 100) + mission_idx * 2
+			battle_coins += n
+			_say("Подарок: +%d монет!" % n)
+		"rage":
+			rage_t = 15.0
+			_say("Подарок: новогодняя ярость! Урон ×1.5 на 15 секунд")
+		"heal":
+			for s in soldiers:
+				if s["alive"] and int(s["team"]) == 0:
+					s["hp"] = minf(float(s["max_hp"]), float(s["hp"]) + float(s["max_hp"]) * 0.5)
+			_say("Подарок: аптечки! Бойцы вылечены")
+		"repair":
+			for t in tanks:
+				if t["alive"] and int(t["team"]) == 0:
+					t["hp"] = minf(float(t["max_hp"]), float(t["hp"]) + float(t["max_hp"]) * 0.4)
+			_say("Подарок: ремкомплект! Танки починены")
+		"upgrade":
+			var open_ups: Array = []
+			for u in UPGRADES:
+				if level(u["id"]) < MAX_LEVEL:
+					open_ups.append(u)
+			if open_ups.is_empty():
+				battle_coins += 300
+				_say("Подарок: +300 монет!")
+				return
+			var up: Dictionary = open_ups[rng.randi() % open_ups.size()]
+			save_data["up"][up["id"]] = level(up["id"]) + 1
+			write_save()
+			_say("Новогоднее чудо: «%s» +1 уровень!" % up["name"])
+
+
+func _draw_gift(g: Dictionary) -> void:
+	var p: Vector2 = g["pos"]
+	var t := float(g["t"])
+	var box_col: Color = [Color(0.85, 0.12, 0.12), Color(0.15, 0.45, 0.85), Color(0.15, 0.6, 0.25)][int(g["col"])]
+	var ribbon := Color(1.0, 0.85, 0.2)
+	var k := clampf(t / GIFT_FALL, 0.0, 1.0)
+	# Тень на земле растёт по мере приближения подарка.
+	draw_circle(p + Vector2(4, 6), 6.0 + 10.0 * k, Color(0, 0, 0, 0.15 + 0.2 * k))
+	var height := (1.0 - k) * 380.0
+	var sway := sin(t * 3.0) * 12.0 * (1.0 - k)
+	var bp := p + Vector2(sway, -height)
+	if k < 1.0:
+		# Парашют.
+		var top := bp + Vector2(0, -60)
+		draw_arc(top, 34.0, PI, TAU, 24, Color.WHITE, 6.0)
+		draw_arc(top, 34.0, PI, TAU, 24, Color(0.9, 0.2, 0.2), 2.0)
+		draw_line(top + Vector2(-34, 0), bp + Vector2(-8, -10), Color(0.9, 0.9, 0.9), 1.5)
+		draw_line(top + Vector2(34, 0), bp + Vector2(8, -10), Color(0.9, 0.9, 0.9), 1.5)
+		draw_line(top, bp + Vector2(0, -12), Color(0.9, 0.9, 0.9), 1.5)
+	else:
+		# Лежит на земле — мигающее сияние, чтобы было видно.
+		var pulse := 0.5 + 0.5 * sin(t * 5.0)
+		draw_circle(bp, 26.0 + 6.0 * pulse, Color(1.0, 0.9, 0.3, 0.18 + 0.15 * pulse))
+	draw_rect(Rect2(bp - Vector2(13, 13), Vector2(26, 26)), box_col)
+	draw_rect(Rect2(bp - Vector2(3, 13), Vector2(6, 26)), ribbon)
+	draw_rect(Rect2(bp - Vector2(13, 3), Vector2(26, 6)), ribbon)
+	draw_circle(bp + Vector2(-6, -15), 5.0, ribbon)
+	draw_circle(bp + Vector2(6, -15), 5.0, ribbon)
+
+
+# ================================================================ новогоднее оформление
+
+func _draw_xmas_tree(c: CanvasItem, p: Vector2, s: float) -> void:
+	# Ёлка сверху-сбоку: три яруса, звезда, игрушки.
+	c.draw_circle(p + Vector2(8, 10) * s, 40.0 * s, Color(0, 0, 0, 0.2))
+	c.draw_rect(Rect2(p + Vector2(-6, 20) * s, Vector2(12, 16) * s), Color(0.40, 0.25, 0.12))
+	for i in 3:
+		var w := (46.0 - i * 12.0) * s
+		var y0 := p.y + (24.0 - i * 22.0) * s
+		var tri := PackedVector2Array([Vector2(p.x - w, y0), Vector2(p.x + w, y0), Vector2(p.x, y0 - 36.0 * s)])
+		c.draw_colored_polygon(tri, Color(0.10, 0.42 + i * 0.05, 0.18))
+	var cols := [Color(0.95, 0.2, 0.2), Color(1.0, 0.85, 0.2), Color(0.3, 0.6, 1.0), Color(0.9, 0.4, 0.9)]
+	for i in 9:
+		var a := float(i) * 2.3
+		var yy := p.y + (14.0 - (i % 3) * 20.0) * s
+		var xx := p.x + sin(a) * (28.0 - (i % 3) * 8.0) * s
+		c.draw_circle(Vector2(xx, yy), 4.0 * s, cols[i % 4])
+	var star := p + Vector2(0, -56) * s
+	c.draw_circle(star, 8.0 * s, Color(1.0, 0.85, 0.2))
+	c.draw_circle(star, 4.0 * s, Color(1.0, 1.0, 0.7))
+
+
+func _draw_xmas_static(c: CanvasItem) -> void:
+	# Ёлки в тылу у обеих сторон и снежные пятна на земле — рисуются один раз.
+	if theme["obstacle"] != "ice":
+		var r := RandomNumberGenerator.new()
+		r.seed = 99 + mission_idx
+		for i in 40:
+			var sp := Vector2(r.randf_range(0, WORLD.x), r.randf_range(0, WORLD.y))
+			c.draw_circle(sp, r.randf_range(15.0, 45.0), Color(1, 1, 1, 0.22))
+	for y in [260.0, 700.0, 1300.0, 1740.0]:
+		_draw_xmas_tree(c, Vector2(90.0, float(y)), 1.2)
+		_draw_xmas_tree(c, Vector2(WORLD.x - 90.0, float(y)), 1.2)
+	_draw_xmas_tree(c, Vector2(150.0, 1000.0 - 130.0), 1.6)
+
+
+func _draw_garlands() -> void:
+	# Мигающие гирлянды вдоль окопов.
+	var view := get_view_rect().grow(40.0)
+	var cols := [Color(1.0, 0.2, 0.2), Color(1.0, 0.85, 0.2), Color(0.3, 0.7, 1.0), Color(0.3, 1.0, 0.4)]
+	var phase := int(t_total * 2.5)
+	for team in 2:
+		for x in TRENCHES[team]:
+			var gx := float(x) + (TRENCH_WIDTH / 2.0 + 2.0) * (-1.0 if team == 0 else 1.0)
+			var y := TRENCH_TOP - 20.0
+			var i := 0
+			while y < TRENCH_BOTTOM + 20.0:
+				var p := Vector2(gx + sin(y * 0.05) * 4.0, y)
+				if view.has_point(p):
+					var on := (i + phase) % 3 != 0
+					var col: Color = cols[i % 4]
+					if on:
+						draw_circle(p, 9.0, Color(col.r, col.g, col.b, 0.25))
+						draw_circle(p, 4.5, col)
+					else:
+						draw_circle(p, 4.0, col.darkened(0.6))
+				y += 36.0
+				i += 1
+
+
+func _draw_light_snow() -> void:
+	# Лёгкий снежок во всех миссиях (в метель и снег — свой, сильнее).
+	var weather: String = theme["weather"]
+	if weather == "snow" or weather == "blizzard":
+		return
+	var v := get_view_rect()
+	var sz := 3.5 / cam.zoom.x
+	for i in 70:
+		var x := fmod(i * 131.7 + sin(t_total * 0.7 + i) * 25.0 + t_total * 12.0 + 1000.0, v.size.x)
+		var y := fmod(i * 71.9 + t_total * 55.0, v.size.y)
+		draw_rect(Rect2(v.position + Vector2(x, y), Vector2(sz, sz)), Color(1, 1, 1, 0.75))
 
 
 func _update_fx(dt: float) -> void:
@@ -1784,6 +2003,7 @@ func _draw_bg() -> void:
 			_draw_trench(c, x, team)
 		if team == 0 or float(cfg.get("grad", 0.0)) > 0.0:
 			_draw_launcher(c, LAUNCHER_POS[team], team)
+	_draw_xmas_static(c)
 
 
 func _draw_decals() -> void:
@@ -1810,6 +2030,7 @@ func _draw() -> void:
 	if not in_battle:
 		return
 	var view := get_view_rect().grow(160.0)
+	_draw_garlands()
 	for t in tanks:
 		if t["alive"] and view.has_point(t["pos"]):
 			_draw_tank_on(self, t, false)
@@ -1864,7 +2085,11 @@ func _draw() -> void:
 		var lp: Vector2 = LAUNCHER_POS[0]
 		_draw_bar(lp + Vector2(0, -34), 1.0 - float(grad_cd[0]) / grad_reload(), 70.0, Color(0.4, 0.7, 1.0))
 
+	for g in gifts:
+		if g["alive"]:
+			_draw_gift(g)
 	_draw_weather()
+	_draw_light_snow()
 
 
 func _draw_weather_tint() -> void:
@@ -2012,6 +2237,12 @@ func _draw_soldier(s: Dictionary) -> void:
 			draw_rect(Rect2(10, 2, 4, 5), COL_GUN)
 	draw_circle(Vector2(1, 0), 7.5, COL_HELMET)
 	draw_arc(Vector2(1, 0), 7.5, 0.0, TAU, 16, COL_HELMET_RIM, 1.5)
+	if team == 0:
+		# Новогодняя шапка с помпоном.
+		draw_circle(Vector2(1, 0), 6.5, Color(0.85, 0.1, 0.1))
+		draw_arc(Vector2(1, 0), 7.0, 0.0, TAU, 16, Color.WHITE, 2.5)
+		draw_line(Vector2(-2, 0), Vector2(-12, 5), Color(0.85, 0.1, 0.1), 4.0)
+		draw_circle(Vector2(-13, 6), 3.2, Color.WHITE)
 	draw_circle(Vector2(-1, 11), 3.2, COL_TEAM[team])
 	if kind == "medic":
 		draw_rect(Rect2(-13, -5, 7, 10), Color.WHITE)
