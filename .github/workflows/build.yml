@@ -35,9 +35,13 @@ jobs:
 
       - name: Проверка кода
         run: |
-          godot --headless --quit-after 8000 -- --smoke 2>&1 | tee check.log
+          godot --headless --quit-after 13000 -- --smoke 2>&1 | tee check.log
           grep "SMOKE: бой окончен" check.log || echo "::warning::Бой не закончился за время проверки"
-          for g in catch snowball memory; do
+          if [ "$(grep -c "SMOKE: показан секретный код 4873" check.log)" -lt 2 ]; then
+            echo "::error::Секретный код не показался в двух последних мини-играх"
+            exit 1
+          fi
+          for g in catch snowball memory flakes sled simon tanks stack mines safe; do
             if ! grep -q "SMOKE: мини-игра $g" check.log; then
               echo "::error::Мини-игра $g не прошла проверку"
               exit 1

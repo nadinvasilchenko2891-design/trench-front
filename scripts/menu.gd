@@ -7,6 +7,8 @@ var mpage := 0  # страница миссий
 var upage := 0  # страница прокачки
 const MISSIONS_PER_PAGE := 8
 const UPGRADES_PER_PAGE := 5
+const MINIGAMES_PER_PAGE := 4
+var gpage := 0  # страница мини-игр
 var root: VBoxContainer
 
 
@@ -112,6 +114,8 @@ func open_current() -> void:
 func _turn(which: String, delta: int) -> void:
 	if which == "m":
 		mpage = clampi(mpage + delta, 0, _pages(main.missions.size(), MISSIONS_PER_PAGE) - 1)
+	elif which == "g":
+		gpage = clampi(gpage + delta, 0, _pages(main.minigame.game_ids().size(), MINIGAMES_PER_PAGE) - 1)
 	else:
 		upage = clampi(upage + delta, 0, _pages(main.upgrades.size(), UPGRADES_PER_PAGE) - 1)
 	rebuild()
@@ -241,32 +245,31 @@ func _build_upgrades() -> void:
 
 
 func _build_minigames() -> void:
-	var head := _label("Новогодние мини-игры — награда монетами!", 26, Color(0.75, 1.0, 0.75))
+	var head := _label("Новогодние мини-игры — награда монетами! В двух последних — секретный код", 24, Color(0.75, 1.0, 0.75))
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(head)
-	for id in ["catch", "snowball", "memory"]:
-		var info: Dictionary = _mg_info(id)
+	var ids: Array = main.minigame.game_ids()
+	var total := _pages(ids.size(), MINIGAMES_PER_PAGE)
+	gpage = clampi(gpage, 0, total - 1)
+	var first := gpage * MINIGAMES_PER_PAGE
+	for gi in range(first, mini(first + MINIGAMES_PER_PAGE, ids.size())):
+		var id: String = ids[gi]
+		var info: Dictionary = main.minigame.get_info(id)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 20)
 		root.add_child(row)
 		var col := VBoxContainer.new()
-		col.custom_minimum_size = Vector2(760, 0)
+		col.add_theme_constant_override("separation", 2)
+		col.custom_minimum_size = Vector2(820, 0)
 		row.add_child(col)
-		col.add_child(_label(info["name"], 28, Color(1.0, 0.85, 0.35)))
-		var d := _label(info["desc"], 18, Color(1, 1, 1, 0.85))
+		var name_col := Color(1.0, 0.55, 0.55) if info.get("code", false) else Color(1.0, 0.85, 0.35)
+		col.add_child(_label("%d. %s" % [gi + 1, info["name"]], 26, name_col))
+		var d := _label(info["desc"], 16, Color(1, 1, 1, 0.85))
 		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		d.custom_minimum_size = Vector2(760, 0)
+		d.custom_minimum_size = Vector2(820, 0)
 		col.add_child(d)
-		col.add_child(_label("Награда: %s.  Лучшая: %d монет" % [info["pay"], main.minigame_best(id)], 18, Color(1.0, 0.85, 0.3)))
-		var b := _button("ИГРАТЬ", Vector2(220, 80), 26)
+		col.add_child(_label("Награда: %s.  Лучшая: %d монет" % [info["pay"], main.minigame_best(id)], 16, Color(1.0, 0.85, 0.3)))
+		var b := _button("ИГРАТЬ", Vector2(200, 76), 26)
 		b.pressed.connect(Callable(main, "start_minigame").bind(id))
 		row.add_child(b)
-
-
-func _mg_info(id: String) -> Dictionary:
-	match id:
-		"catch":
-			return {"name": "Поймай подарки", "desc": "Двигай мешок пальцем. Подарок +1, звезда +3, уголь — минус жизнь. 45 секунд.", "pay": "4 монеты за очко"}
-		"snowball":
-			return {"name": "Снежки", "desc": "Нажимай на врагов, которые выглядывают из сугробов. Враг +1, снеговик −2. 30 секунд.", "pay": "5 монет за очко"}
-	return {"name": "Ёлочные игрушки", "desc": "Открывай карточки и находи пары одинаковых игрушек. Меньше ходов — больше монет.", "pay": "до 200 монет"}
+	_pager("g", gpage, total)

@@ -274,6 +274,8 @@ func _ready() -> void:
 		menu._turn("u", -1)
 		print("SMOKE: меню ок, миссий ", missions.size(), ", прокачек ", UPGRADES.size())
 		menu.set_page("minigames")
+		menu._turn("g", 2)
+		menu._turn("g", -2)
 		start_minigame("catch")
 	else:
 		go_menu()
@@ -445,7 +447,7 @@ func finish_minigame(id: String, reward: int) -> void:
 	write_save()
 	if smoke:
 		print("SMOKE: мини-игра %s, награда %d монет" % [id, reward])
-		var order := ["catch", "snowball", "memory"]
+		var order: Array = minigame.game_ids()
 		var next := order.find(id) + 1
 		if next < order.size():
 			call_deferred("start_minigame", order[next])
