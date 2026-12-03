@@ -851,14 +851,20 @@ func _safe_digit(d: int) -> void:
 	guess.append(d)
 	if guess.size() < 3:
 		return
+	# st: 2 — цифра на своём месте (зелёная), 1 — цифра есть, но не тут (жёлтая), 0 — нет такой.
 	var green := 0
 	var yellow := 0
+	var st: Array = []
 	for i in 3:
 		if guess[i] == secret[i]:
 			green += 1
+			st.append(2)
 		elif guess[i] in secret:
 			yellow += 1
-	attempts.append({"g": guess.duplicate(), "green": green, "yellow": yellow})
+			st.append(1)
+		else:
+			st.append(0)
+	attempts.append({"g": guess.duplicate(), "green": green, "yellow": yellow, "st": st})
 	guess.clear()
 	if green == 3:
 		_finish(true)
@@ -1316,25 +1322,63 @@ func _draw_mines() -> void:
 				draw_string(font, Vector2(r.position.x, r.get_center().y + 14.0), str(n), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 40, num_cols[n])
 
 
+func _hint_text(st: Array) -> String:
+	# Подсказка словами: какая по счёту цифра верная, какая «почти».
+	var ok := PackedStringArray()
+	var near := PackedStringArray()
+	for i in 3:
+		if int(st[i]) == 2:
+			ok.append(str(i + 1))
+		elif int(st[i]) == 1:
+			near.append(str(i + 1))
+	if ok.size() == 3:
+		return "Все верно — открыто!"
+	var parts := PackedStringArray()
+	if not ok.is_empty():
+		parts.append("%s-я верно" % ", ".join(ok))
+	if not near.is_empty():
+		parts.append("%s-я почти" % ", ".join(near))
+	if parts.is_empty():
+		return "Мимо — таких цифр нет"
+	return ";  ".join(parts)
+
+
 func _draw_safe() -> void:
 	var font := ThemeDB.fallback_font
-	# Сейф слева с попытками.
-	var box := Rect2(Vector2(size.x / 2.0 - 470.0, 110.0), Vector2(470.0, size.y - 170.0))
+	# Сейф слева с попытками: цифры подсвечены, справа подсказка словами.
+	var bw := 640.0
+	var box := Rect2(Vector2(size.x / 2.0 + 20.0 - bw, 96.0), Vector2(bw, size.y - 120.0))
 	draw_rect(Rect2(box.position + Vector2(8, 10), box.size), Color(0, 0, 0, 0.3))
 	draw_rect(box, Color(0.35, 0.37, 0.42))
 	draw_rect(box.grow(-10.0), Color(0.25, 0.27, 0.32))
 	draw_rect(box, Color(1.0, 0.85, 0.3), false, 4.0)
-	draw_string(font, Vector2(box.position.x, box.position.y + 40.0), "Попытки", HORIZONTAL_ALIGNMENT_CENTER, box.size.x, 24, Color(1.0, 0.85, 0.35))
-	var rh := minf(48.0, (box.size.y - 70.0) / 8.0)
+	draw_string(font, Vector2(box.position.x, box.position.y + 34.0), "Попытки", HORIZONTAL_ALIGNMENT_CENTER, box.size.x, 24, Color(1.0, 0.85, 0.35))
+	# Легенда цветов.
+	var ly := box.position.y + 62.0
+	draw_rect(Rect2(box.position + Vector2(24, 44), Vector2(22, 22)), Color(0.2, 0.75, 0.3))
+	draw_string(font, Vector2(box.position.x + 52.0, ly), "верно", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
+	draw_rect(Rect2(box.position + Vector2(130, 44), Vector2(22, 22)), Color(0.9, 0.72, 0.1))
+	draw_string(font, Vector2(box.position.x + 158.0, ly), "почти (цифра есть, но не тут)", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
+	draw_rect(Rect2(box.position + Vector2(430, 44), Vector2(22, 22)), Color(0.45, 0.45, 0.48))
+	draw_string(font, Vector2(box.position.x + 458.0, ly), "нет такой", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
+	var top := box.position.y + 80.0
+	var rh := minf(54.0, (box.end.y - 14.0 - top) / 8.0)
 	for i in attempts.size():
 		var a: Dictionary = attempts[i]
-		var y := box.position.y + 60.0 + i * rh
+		var y := top + i * rh
 		var g: Array = a["g"]
-		draw_string(font, Vector2(box.position.x + 30.0, y + rh * 0.7), "%d %d %d" % [g[0], g[1], g[2]], HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color.WHITE)
-		for k in int(a["green"]):
-			draw_circle(Vector2(box.position.x + 230.0 + k * 34.0, y + rh * 0.45), 12.0, Color(0.2, 0.85, 0.3))
-		for k in int(a["yellow"]):
-			draw_circle(Vector2(box.position.x + 230.0 + (int(a["green"]) + k) * 34.0, y + rh * 0.45), 12.0, Color(1.0, 0.85, 0.2))
+		var st: Array = a.get("st", [0, 0, 0])
+		for k in 3:
+			var cell := Rect2(Vector2(box.position.x + 24.0 + k * (rh + 4.0), y + 3.0), Vector2(rh - 2.0, rh - 6.0))
+			var c := Color(0.45, 0.45, 0.48)
+			if int(st[k]) == 2:
+				c = Color(0.2, 0.75, 0.3)
+			elif int(st[k]) == 1:
+				c = Color(0.9, 0.72, 0.1)
+			draw_rect(cell, c)
+			draw_string(font, Vector2(cell.position.x, cell.get_center().y + 11.0), str(g[k]), HORIZONTAL_ALIGNMENT_CENTER, cell.size.x, 30, Color.WHITE)
+		var tx := box.position.x + 24.0 + 3.0 * (rh + 4.0) + 16.0
+		draw_string(font, Vector2(tx, y + rh * 0.62), _hint_text(st), HORIZONTAL_ALIGNMENT_LEFT, box.end.x - tx - 14.0, 20, Color.WHITE)
 	# Текущий набор.
 	var disp := Rect2(Vector2(size.x / 2.0 + 40.0, 120.0), Vector2(3 * 110.0 + 2 * 14.0, 90.0))
 	draw_rect(disp, Color(0.08, 0.12, 0.1))
