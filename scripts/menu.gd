@@ -3,6 +3,19 @@ extends Control
 
 var main  # ссылка на главный скрипт (main.gd)
 var page := "missions"
+var apage := 0  # страница достижений
+var spage := 0  # страница магазина
+var shop_msg := ""
+# Колесо удачи: угол и анимация.
+var wheel_ctrl: Control
+var wheel_angle := 0.0
+var spin_from := 0.0
+var spin_to := 0.0
+var spin_t := 0.0
+var spinning := false
+var wheel_note := ""
+const ACH_PER_PAGE := 5
+const SHOP_PER_PAGE := 4
 var cal_msg := ""  # что выпало в последнем открытом окошке календаря
 var mpage := 0  # страница миссий
 var upage := 0  # страница прокачки
@@ -26,6 +39,7 @@ func _process(_delta: float) -> void:
 		root.position = Vector2((size.x - root.size.x) / 2.0, maxf(4.0, (size.y - root.size.y) / 2.0))
 	if visible:
 		queue_redraw()  # снег и гирлянды в меню анимированы
+	_update_spin(_delta)
 
 
 func _draw() -> void:
@@ -115,6 +129,10 @@ func open_current() -> void:
 func _turn(which: String, delta: int) -> void:
 	if which == "m":
 		mpage = clampi(mpage + delta, 0, _pages(main.missions.size(), MISSIONS_PER_PAGE) - 1)
+	elif which == "a":
+		apage = clampi(apage + delta, 0, _pages(main.achievements.size(), ACH_PER_PAGE) - 1)
+	elif which == "s":
+		spage = clampi(spage + delta, 0, _pages(main.skins.size(), SHOP_PER_PAGE) - 1)
 	elif which == "g":
 		gpage = clampi(gpage + delta, 0, _pages(main.minigame.game_ids().size(), MINIGAMES_PER_PAGE) - 1)
 	else:
@@ -159,39 +177,47 @@ func rebuild() -> void:
 	root.add_theme_constant_override("separation", 14)
 	add_child(root)
 
-	var title := _label("ОКОПНЫЙ ФРОНТ", 44, Color(1.0, 0.85, 0.35))
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root.add_child(title)
-	var sub := _label("С Новым годом, боец!  Подарок за каждый 5-й подбитый танк врага", 22, Color(1.0, 0.45, 0.45))
+	var head_row := HBoxContainer.new()
+	head_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	head_row.add_theme_constant_override("separation", 40)
+	root.add_child(head_row)
+	head_row.add_child(_label("ОКОПНЫЙ ФРОНТ", 40, Color(1.0, 0.85, 0.35)))
+	head_row.add_child(_label("Монеты: %d" % main.coins(), 30, Color(1.0, 0.85, 0.3)))
+	var sub := _label("С Новым годом, боец!  Подарок за каждый 5-й подбитый танк врага", 18, Color(1.0, 0.45, 0.45))
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(sub)
 
+	# Вкладки меню.
 	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 16)
+	top.add_theme_constant_override("separation", 8)
 	top.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(top)
-	top.add_child(_label("Монеты: %d" % main.coins(), 30, Color(1.0, 0.85, 0.3)))
-	var b_m := _button("МИССИИ", Vector2(170, 70), 24)
-	b_m.modulate = Color(1.0, 0.85, 0.3) if page == "missions" else Color.WHITE
-	b_m.pressed.connect(set_page.bind("missions"))
-	top.add_child(b_m)
-	var b_u := _button("ПРОКАЧКА", Vector2(170, 70), 24)
-	b_u.modulate = Color(1.0, 0.85, 0.3) if page == "upgrades" else Color.WHITE
-	b_u.pressed.connect(set_page.bind("upgrades"))
-	top.add_child(b_u)
-	var b_g := _button("МИНИ-ИГРЫ", Vector2(190, 70), 24)
-	b_g.modulate = Color(1.0, 0.85, 0.3) if page == "minigames" else Color(0.75, 1.0, 0.75)
-	b_g.pressed.connect(set_page.bind("minigames"))
-	top.add_child(b_g)
-	var b_c := _button("КАЛЕНДАРЬ", Vector2(190, 70), 24)
-	b_c.modulate = Color(1.0, 0.85, 0.3) if page == "calendar" else Color(1.0, 0.7, 0.7)
-	b_c.pressed.connect(set_page.bind("calendar"))
-	top.add_child(b_c)
+	var ready_n: int = main.ach_ready_count()
+	var tabs := [
+		["missions", "МИССИИ", Color.WHITE],
+		["upgrades", "ПРОКАЧКА", Color.WHITE],
+		["minigames", "МИНИ-ИГРЫ", Color(0.75, 1.0, 0.75)],
+		["calendar", "КАЛЕНДАРЬ", Color(1.0, 0.7, 0.7)],
+		["achievements", "ДОСТИЖЕНИЯ" + ((" (%d)" % ready_n) if ready_n > 0 else ""), Color(0.7, 0.85, 1.0)],
+		["shop", "МАГАЗИН", Color(1.0, 0.8, 0.5)],
+		["wheel", "КОЛЕСО", Color(1.0, 0.75, 1.0)],
+	]
+	for tb in tabs:
+		var btn := _button(tb[1], Vector2(148, 60), 20)
+		btn.modulate = Color(1.0, 0.85, 0.3) if page == tb[0] else tb[2]
+		btn.pressed.connect(set_page.bind(tb[0]))
+		top.add_child(btn)
 
 	if page == "missions":
 		_build_missions()
 	elif page == "calendar":
 		_build_calendar()
+	elif page == "achievements":
+		_build_achievements()
+	elif page == "shop":
+		_build_shop()
+	elif page == "wheel":
+		_build_wheel()
 	elif page == "minigames":
 		_build_minigames()
 	else:
@@ -360,3 +386,219 @@ func _build_calendar() -> void:
 	var msg := _label(cal_msg if cal_msg != "" else hint, 24 if cal_msg != "" else 16, Color(1.0, 0.85, 0.3) if cal_msg != "" else Color(1, 1, 1, 0.7))
 	msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(msg)
+
+
+# ---------------------------------------------------------------- достижения
+
+func _claim(id: String) -> void:
+	main.claim_achievement(id)
+	rebuild()
+
+
+func _build_achievements() -> void:
+	var list: Array = main.achievements
+	var total := _pages(list.size(), ACH_PER_PAGE)
+	apage = clampi(apage, 0, total - 1)
+	var done_n := 0
+	for a in list:
+		if main.ach_claimed(a["id"]):
+			done_n += 1
+	var head := _label("Получено достижений: %d из %d. Выполни цель — забери монеты!" % [done_n, list.size()], 20, Color(0.7, 0.85, 1.0))
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(head)
+	_pager("a", apage, total)
+	var first := apage * ACH_PER_PAGE
+	for i in range(first, mini(first + ACH_PER_PAGE, list.size())):
+		var a: Dictionary = list[i]
+		var have: int = main.stat(a["stat"])
+		var goal := int(a["goal"])
+		var claimed: bool = main.ach_claimed(a["id"])
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 20)
+		root.add_child(row)
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 0)
+		col.custom_minimum_size = Vector2(800, 0)
+		row.add_child(col)
+		var name_col := Color(0.6, 1.0, 0.6) if claimed else Color(1.0, 0.85, 0.35)
+		col.add_child(_label(str(a["name"]) + ("  — получено" if claimed else ""), 24, name_col))
+		col.add_child(_label("%s — %d / %d   (награда %d монет)" % [a["desc"], mini(have, goal), goal, a["reward"]], 17, Color(1, 1, 1, 0.85)))
+		var b: Button
+		if claimed:
+			b = _button("ПОЛУЧЕНО", Vector2(230, 62), 20)
+			b.disabled = true
+		elif have >= goal:
+			b = _button("ЗАБРАТЬ %d" % int(a["reward"]), Vector2(230, 62), 22)
+			b.modulate = Color(0.6, 1.0, 0.6)
+			b.pressed.connect(_claim.bind(a["id"]))
+		else:
+			b = _button("%d%%" % int(100.0 * have / goal), Vector2(230, 62), 22)
+			b.disabled = true
+		row.add_child(b)
+
+
+# ---------------------------------------------------------------- магазин
+
+func _shop_action(id: String) -> void:
+	shop_msg = main.buy_or_select_skin(id)
+	rebuild()
+
+
+func _draw_skin_preview(c: Control, sk: Dictionary) -> void:
+	# Маленький танк сверху в выбранной раскраске.
+	var p := c.size / 2.0
+	var body: Color = sk["body"]
+	c.draw_rect(Rect2(p + Vector2(-52, -26), Vector2(104, 52)), Color(0.13, 0.13, 0.12))
+	c.draw_rect(Rect2(p + Vector2(-46, -16), Vector2(92, 32)), body)
+	if sk.has("spots"):
+		for sp in [Vector2(-30, -6), Vector2(-10, 8), Vector2(14, -8), Vector2(30, 6)]:
+			c.draw_circle(p + sp, 6.0, sk["spots"])
+	c.draw_rect(Rect2(p + Vector2(8, -4), Vector2(56, 8)), body.darkened(0.3))
+	c.draw_circle(p + Vector2(-4, 0), 17.0, body.lightened(0.08))
+	c.draw_line(p + Vector2(-16, -13), p + Vector2(-16, 13), sk["stripe"], 4.0)
+
+
+func _build_shop() -> void:
+	var list: Array = main.skins
+	var total := _pages(list.size(), SHOP_PER_PAGE)
+	spage = clampi(spage, 0, total - 1)
+	var head := _label(shop_msg if shop_msg != "" else "Раскраски для твоих танков — видны в бою", 20, Color(1.0, 0.8, 0.5))
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(head)
+	_pager("s", spage, total)
+	var cur: Dictionary = main.current_skin()
+	var first := spage * SHOP_PER_PAGE
+	for i in range(first, mini(first + SHOP_PER_PAGE, list.size())):
+		var sk: Dictionary = list[i]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 24)
+		root.add_child(row)
+		var prev := Control.new()
+		prev.custom_minimum_size = Vector2(150, 70)
+		prev.draw.connect(_draw_skin_preview.bind(prev, sk))
+		row.add_child(prev)
+		var col := VBoxContainer.new()
+		col.custom_minimum_size = Vector2(560, 0)
+		row.add_child(col)
+		col.add_child(_label(str(sk["name"]), 26, Color(1.0, 0.85, 0.35)))
+		var owned: bool = main.skin_owned(sk["id"])
+		col.add_child(_label("Куплено" if owned else "Цена: %d монет" % int(sk["price"]), 18, Color(1, 1, 1, 0.85)))
+		var b: Button
+		if cur["id"] == sk["id"]:
+			b = _button("ВЫБРАНО", Vector2(230, 64), 22)
+			b.disabled = true
+		elif owned:
+			b = _button("ВЫБРАТЬ", Vector2(230, 64), 22)
+			b.pressed.connect(_shop_action.bind(sk["id"]))
+		else:
+			b = _button("КУПИТЬ %d" % int(sk["price"]), Vector2(230, 64), 22)
+			b.disabled = main.coins() < int(sk["price"])
+			b.pressed.connect(_shop_action.bind(sk["id"]))
+		row.add_child(b)
+
+
+# ---------------------------------------------------------------- колесо удачи
+
+const WHEEL_COLS := [Color(0.80, 0.12, 0.14), Color(0.95, 0.70, 0.10), Color(0.15, 0.55, 0.25), Color(0.20, 0.40, 0.85),
+	Color(0.80, 0.12, 0.14), Color(0.55, 0.20, 0.70), Color(0.15, 0.55, 0.25), Color(0.95, 0.70, 0.10)]
+
+
+func start_spin() -> void:
+	if spinning:
+		return
+	var k: int = main.spin_wheel()
+	if k < 0:
+		wheel_note = "Не хватает монет — нужно 300"
+		rebuild()
+		return
+	var n: int = main.wheel.size()
+	var seg := TAU / n
+	var base := -PI / 2.0 - (k + 0.5) * seg + randf_range(-seg * 0.3, seg * 0.3)
+	spin_from = wheel_angle
+	spin_to = wheel_angle + 5.0 * TAU + fposmod(base - wheel_angle, TAU)
+	spin_t = 0.0
+	spinning = true
+	wheel_note = ""
+	rebuild()
+
+
+func _update_spin(delta: float) -> void:
+	if not spinning:
+		return
+	spin_t += delta / 3.5
+	var p := minf(1.0, spin_t)
+	var e := 1.0 - pow(1.0 - p, 3.0)
+	wheel_angle = lerpf(spin_from, spin_to, e)
+	if wheel_ctrl != null and is_instance_valid(wheel_ctrl):
+		wheel_ctrl.queue_redraw()
+	if p >= 1.0:
+		spinning = false
+		wheel_angle = fposmod(wheel_angle, TAU)
+		rebuild()
+
+
+func _draw_wheel() -> void:
+	var c := wheel_ctrl
+	var font := ThemeDB.fallback_font
+	var center := c.size / 2.0
+	var R := minf(c.size.x, c.size.y) / 2.0 - 16.0
+	var n: int = main.wheel.size()
+	var seg := TAU / n
+	c.draw_circle(center + Vector2(6, 8), R + 8.0, Color(0, 0, 0, 0.3))
+	for k in n:
+		var a0 := wheel_angle + k * seg
+		var pts := PackedVector2Array([center])
+		for j in 13:
+			pts.append(center + Vector2.from_angle(a0 + seg * j / 12.0) * R)
+		c.draw_colored_polygon(pts, WHEEL_COLS[k % WHEEL_COLS.size()])
+		c.draw_line(center, center + Vector2.from_angle(a0) * R, Color(1, 1, 1, 0.8), 3.0)
+		c.draw_set_transform(center, a0 + seg / 2.0, Vector2.ONE)
+		c.draw_string(font, Vector2(R * 0.36, 9), str(main.wheel[k]["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 24 if k != 5 else 19, Color.WHITE)
+		c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	c.draw_arc(center, R, 0.0, TAU, 64, Color(1.0, 0.85, 0.3), 10.0)
+	var tt := Time.get_ticks_msec() / 1000.0
+	for j in 16:
+		var on := (j + int(tt * 4.0)) % 2 == 0
+		c.draw_circle(center + Vector2.from_angle(j * TAU / 16.0) * R, 5.0, Color(1, 1, 0.8) if on else Color(0.6, 0.45, 0.1))
+	c.draw_circle(center, 30.0, Color(1.0, 0.85, 0.3))
+	c.draw_circle(center, 22.0, Color(0.75, 0.12, 0.14))
+	# Стрелка сверху.
+	var tip := center + Vector2(0, -R + 18.0)
+	var tri := PackedVector2Array([center + Vector2(-20, -R - 18.0), center + Vector2(20, -R - 18.0), tip])
+	c.draw_colored_polygon(tri, Color(0.95, 0.95, 1.0))
+	c.draw_polyline(PackedVector2Array([tri[0], tri[1], tri[2], tri[0]]), Color(0.6, 0.1, 0.1), 3.0)
+
+
+func _build_wheel() -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 40)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	root.add_child(row)
+	wheel_ctrl = Control.new()
+	wheel_ctrl.custom_minimum_size = Vector2(400, 400)
+	wheel_ctrl.draw.connect(_draw_wheel)
+	row.add_child(wheel_ctrl)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 16)
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.custom_minimum_size = Vector2(440, 0)
+	row.add_child(col)
+	col.add_child(_label("Колесо удачи", 34, Color(1.0, 0.75, 1.0)))
+	var free_today: bool = main.wheel_free_today()
+	var info := _label("Раз в день — бесплатно! Ещё раз — 300 монет. Призы: от 50 до 1000 монет или +1 уровень прокачки.", 18, Color(1, 1, 1, 0.85))
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.custom_minimum_size = Vector2(440, 0)
+	col.add_child(info)
+	var b := _button("КРУТИТЬ БЕСПЛАТНО" if free_today else "КРУТИТЬ ЗА 300", Vector2(380, 84), 26)
+	b.modulate = Color(0.7, 1.0, 0.7) if free_today else Color.WHITE
+	b.disabled = spinning or (not free_today and main.coins() < 300)
+	b.pressed.connect(start_spin)
+	col.add_child(b)
+	var msg := ""
+	if spinning:
+		msg = "Крутится..."
+	elif wheel_note != "":
+		msg = wheel_note
+	elif str(main.save_data.get("wheel_msg", "")) != "":
+		msg = "Последний приз: " + str(main.save_data["wheel_msg"])
+	col.add_child(_label(msg, 26, Color(1.0, 0.85, 0.3)))

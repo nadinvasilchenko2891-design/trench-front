@@ -277,6 +277,17 @@ func _ready() -> void:
 		menu._turn("g", 2)
 		menu._turn("g", -2)
 		menu.set_page("calendar")
+		print("SMOKE: магазин: ", buy_or_select_skin("xmas"), "; ", buy_or_select_skin("gold"), "; раскраска ", current_skin()["name"])
+		var spin1 := spin_wheel()
+		var spin2 := spin_wheel()
+		print("SMOKE: колесо: сектор ", spin1, ", ещё раз ", spin2, ", ", save_data["wheel_msg"], ", монет ", coins())
+		add_stat("tanks", 3)
+		print("SMOKE: достижения: готово ", ach_ready_count(), ", забрал ", claim_achievement("tanks_1"), " и ", claim_achievement("skin_1"), " монет")
+		menu.set_page("achievements")
+		menu._turn("a", 1)
+		menu.set_page("shop")
+		menu.set_page("wheel")
+		menu.start_spin()
 		var td := calendar_today()
 		if int(td["month"]) == 12:
 			print("SMOKE: календарь, окошко 1: ", open_calendar(1), ", повторно: «", open_calendar(1), "»")
@@ -361,7 +372,8 @@ func _new_save() -> Dictionary:
 	var up := {}
 	for u in UPGRADES:
 		up[u["id"]] = 0
-	return {"coins": 0, "up": up, "done": {}, "mg_best": {}, "cal": {}}
+	return {"coins": 0, "up": up, "done": {}, "mg_best": {}, "cal": {}, "stats": {}, "ach": {},
+		"skins": {"base": true}, "skin": "base", "spin_day": "", "wheel_msg": ""}
 
 
 func _load_save() -> void:
@@ -383,6 +395,14 @@ func _load_save() -> void:
 	if done_in is Dictionary:
 		for k in done_in.keys():
 			save_data["done"][str(k)] = true
+	for key in ["stats", "ach", "skins"]:
+		var v = d.get(key, {})
+		if v is Dictionary:
+			for k in v.keys():
+				save_data[key][str(k)] = v[k] if key == "stats" else true
+	save_data["skin"] = str(d.get("skin", "base"))
+	save_data["spin_day"] = str(d.get("spin_day", ""))
+	save_data["wheel_msg"] = str(d.get("wheel_msg", ""))
 	var cal_in = d.get("cal", {})
 	if cal_in is Dictionary:
 		for k in cal_in.keys():
@@ -464,6 +484,9 @@ func start_minigame(id: String) -> void:
 func finish_minigame(id: String, reward: int) -> void:
 	# Награда за мини-игру — монеты, сразу в копилку.
 	save_data["coins"] = coins() + reward
+	add_stat("mg")
+	if minigame.won and minigame.get_info(id).get("code", false):
+		add_stat("codes")
 	if reward > minigame_best(id):
 		save_data["mg_best"][id] = reward
 	write_save()
@@ -476,6 +499,175 @@ func finish_minigame(id: String, reward: int) -> void:
 		else:
 			minigame.visible = false
 			call_deferred("start_mission", 0)
+
+
+# ================================================================ статистика и достижения
+
+# Каждое достижение: какой счётчик смотрим, сколько нужно и сколько монет даём.
+const ACHIEVEMENTS := [
+	{"id": "tanks_1", "name": "Первый трофей", "desc": "Подбей 1 вражеский танк", "stat": "tanks", "goal": 1, "reward": 100},
+	{"id": "tanks_50", "name": "Танкобой", "desc": "Подбей 50 вражеских танков", "stat": "tanks", "goal": 50, "reward": 500},
+	{"id": "tanks_200", "name": "Гроза брони", "desc": "Подбей 200 вражеских танков", "stat": "tanks", "goal": 200, "reward": 1500},
+	{"id": "soldiers_100", "name": "Меткий стрелок", "desc": "Победи 100 вражеских бойцов", "stat": "soldiers", "goal": 100, "reward": 300},
+	{"id": "soldiers_1000", "name": "Стена фронта", "desc": "Победи 1000 вражеских бойцов", "stat": "soldiers", "goal": 1000, "reward": 2000},
+	{"id": "wins_1", "name": "Первая победа", "desc": "Выиграй 1 миссию", "stat": "wins", "goal": 1, "reward": 100},
+	{"id": "wins_10", "name": "Ветеран", "desc": "Выиграй 10 миссий", "stat": "wins", "goal": 10, "reward": 600},
+	{"id": "wins_30", "name": "Генерал", "desc": "Выиграй 30 миссий", "stat": "wins", "goal": 30, "reward": 2000},
+	{"id": "done_78", "name": "Великая победа", "desc": "Пройди все 78 миссий", "stat": "done", "goal": 78, "reward": 10000},
+	{"id": "gifts_10", "name": "Помощник Деда Мороза", "desc": "Открой 10 подарков с неба", "stat": "gifts", "goal": 10, "reward": 400},
+	{"id": "mg_20", "name": "Игроман", "desc": "Сыграй 20 мини-игр", "stat": "mg", "goal": 20, "reward": 300},
+	{"id": "codes_1", "name": "Взломщик", "desc": "Получи секретный код в мини-игре", "stat": "codes", "goal": 1, "reward": 500},
+	{"id": "cal_10", "name": "Терпеливый", "desc": "Открой 10 окошек календаря", "stat": "cal", "goal": 10, "reward": 400},
+	{"id": "spins_7", "name": "Везунчик", "desc": "Крутни колесо удачи 7 раз", "stat": "spins", "goal": 7, "reward": 300},
+	{"id": "skin_1", "name": "Модник", "desc": "Купи раскраску танка в магазине", "stat": "skins", "goal": 1, "reward": 200},
+	{"id": "upg_max", "name": "Максимум", "desc": "Прокачай любой навык до 10 уровня", "stat": "upg_max", "goal": 10, "reward": 1000},
+]
+var achievements := ACHIEVEMENTS
+
+
+func add_stat(name: String, n: int = 1) -> void:
+	save_data["stats"][name] = int(save_data["stats"].get(name, 0)) + n
+
+
+func stat(name: String) -> int:
+	match name:
+		"done":
+			return save_data["done"].size()
+		"cal":
+			return save_data["cal"].size()
+		"skins":
+			return maxi(0, save_data["skins"].size() - 1)
+		"upg_max":
+			var best := 0
+			for u in UPGRADES:
+				best = maxi(best, level(u["id"]))
+			return best
+	return int(save_data["stats"].get(name, 0))
+
+
+func ach_claimed(id: String) -> bool:
+	return save_data["ach"].has(id)
+
+
+func ach_ready(a: Dictionary) -> bool:
+	return not ach_claimed(a["id"]) and stat(a["stat"]) >= int(a["goal"])
+
+
+func ach_ready_count() -> int:
+	var n := 0
+	for a in ACHIEVEMENTS:
+		if ach_ready(a):
+			n += 1
+	return n
+
+
+func claim_achievement(id: String) -> int:
+	for a in ACHIEVEMENTS:
+		if a["id"] == id and ach_ready(a):
+			save_data["ach"][id] = true
+			save_data["coins"] = coins() + int(a["reward"])
+			write_save()
+			return int(a["reward"])
+	return 0
+
+
+# ================================================================ магазин раскрасок
+
+# Раскраски для наших танков. spots — пятна камуфляжа, stripe — полоса на башне.
+const SKINS := [
+	{"id": "base", "name": "Армейская", "price": 0, "body": Color(0.34, 0.39, 0.25), "stripe": Color(1.0, 0.85, 0.1)},
+	{"id": "winter", "name": "Зимний камуфляж", "price": 800, "body": Color(0.86, 0.89, 0.92), "spots": Color(0.55, 0.60, 0.62), "stripe": Color(1.0, 0.85, 0.1)},
+	{"id": "desert", "name": "Песчаная", "price": 1000, "body": Color(0.80, 0.68, 0.45), "spots": Color(0.62, 0.50, 0.30), "stripe": Color(1.0, 0.85, 0.1)},
+	{"id": "night", "name": "Ночная", "price": 1200, "body": Color(0.16, 0.17, 0.20), "spots": Color(0.25, 0.27, 0.32), "stripe": Color(0.3, 0.9, 1.0)},
+	{"id": "xmas", "name": "Новогодняя", "price": 1500, "body": Color(0.75, 0.10, 0.12), "spots": Color(0.97, 0.97, 1.0), "stripe": Color(0.3, 0.9, 0.35)},
+	{"id": "tiger", "name": "Тигровая", "price": 2500, "body": Color(0.90, 0.55, 0.12), "spots": Color(0.15, 0.10, 0.06), "stripe": Color(1.0, 1.0, 1.0)},
+	{"id": "gold", "name": "Золотая", "price": 5000, "body": Color(0.92, 0.75, 0.25), "spots": Color(1.0, 0.92, 0.55), "stripe": Color(0.85, 0.15, 0.1)},
+]
+var skins := SKINS
+
+
+func skin_owned(id: String) -> bool:
+	return save_data["skins"].has(id)
+
+
+func current_skin() -> Dictionary:
+	for sk in SKINS:
+		if sk["id"] == save_data.get("skin", "base"):
+			return sk
+	return SKINS[0]
+
+
+func buy_or_select_skin(id: String) -> String:
+	for sk in SKINS:
+		if sk["id"] != id:
+			continue
+		if not skin_owned(id):
+			if coins() < int(sk["price"]):
+				return "Не хватает монет"
+			save_data["coins"] = coins() - int(sk["price"])
+			save_data["skins"][id] = true
+		save_data["skin"] = id
+		write_save()
+		return "Выбрана раскраска «%s»" % sk["name"]
+	return ""
+
+
+# ================================================================ колесо удачи
+
+# Секторы колеса по кругу. Кручение бесплатно раз в день, дальше — за 300 монет.
+const WHEEL := [
+	{"text": "50", "coins": 50},
+	{"text": "200", "coins": 200},
+	{"text": "100", "coins": 100},
+	{"text": "500", "coins": 500},
+	{"text": "150", "coins": 150},
+	{"text": "Прокачка", "coins": 0},
+	{"text": "300", "coins": 300},
+	{"text": "1000", "coins": 1000},
+]
+const WHEEL_WEIGHTS := [20, 14, 18, 6, 16, 8, 12, 3]
+const WHEEL_PRICE := 300
+var wheel := WHEEL
+
+
+func wheel_free_today() -> bool:
+	return save_data.get("spin_day", "") != Time.get_date_string_from_system()
+
+
+func spin_wheel() -> int:
+	# Возвращает номер выпавшего сектора (или -1, если не хватает монет). Приз выдаётся сразу.
+	if not wheel_free_today():
+		if coins() < WHEEL_PRICE:
+			return -1
+		save_data["coins"] = coins() - WHEEL_PRICE
+	save_data["spin_day"] = Time.get_date_string_from_system()
+	var total := 0
+	for w in WHEEL_WEIGHTS:
+		total += int(w)
+	var roll := randi() % total
+	var k := 0
+	while roll >= int(WHEEL_WEIGHTS[k]):
+		roll -= int(WHEEL_WEIGHTS[k])
+		k += 1
+	var prize: Dictionary = WHEEL[k]
+	if int(prize["coins"]) > 0:
+		save_data["coins"] = coins() + int(prize["coins"])
+		save_data["wheel_msg"] = "+%d монет!" % int(prize["coins"])
+	else:
+		var open_ups: Array = []
+		for u in UPGRADES:
+			if level(u["id"]) < MAX_LEVEL:
+				open_ups.append(u)
+		if open_ups.is_empty():
+			save_data["coins"] = coins() + 500
+			save_data["wheel_msg"] = "+500 монет!"
+		else:
+			var up: Dictionary = open_ups[randi() % open_ups.size()]
+			save_data["up"][up["id"]] = level(up["id"]) + 1
+			save_data["wheel_msg"] = "«%s» +1 уровень!" % up["name"]
+	add_stat("spins")
+	write_save()
+	return k
 
 
 # ================================================================ новогодний календарь
@@ -543,6 +735,7 @@ func close_minigame() -> void:
 
 
 func go_menu() -> void:
+	write_save()  # сохранить статистику, даже если вышли посреди боя
 	in_battle = false
 	drive = false
 	driven = {}
@@ -1705,6 +1898,7 @@ func _damage(u: Dictionary, dmg: float, kind: String) -> void:
 	u["alive"] = false
 	if int(u["team"]) == 1:
 		battle_coins += 10 if u["tank"] else 2
+		add_stat("tanks" if u["tank"] else "soldiers")
 	if is_same(u, driven):
 		drive = false
 		driven = {}
@@ -1776,6 +1970,7 @@ func _try_tap_gift(p: Vector2) -> bool:
 
 
 func _open_gift(g: Dictionary) -> void:
+	add_stat("gifts")
 	g["alive"] = false
 	booms.append({"pos": g["pos"], "t": 0.3, "r": 40.0})
 	var kind: String = GIFT_KINDS[rng.randi() % GIFT_KINDS.size()]
@@ -2071,6 +2266,7 @@ func _check_winner() -> void:
 				bonus = bonus / 3
 			else:
 				save_data["done"][str(mission_idx)] = true
+			add_stat("wins")
 		else:
 			bonus = 20
 		reward += bonus
@@ -2493,7 +2689,8 @@ func _draw_tank_lod(t: Dictionary) -> void:
 	# Упрощённый танк для дальнего вида: корпус, гусеницы, башня, ствол, полоса.
 	var pos: Vector2 = t["pos"]
 	var team: int = t["team"]
-	var body := Color(0.34, 0.39, 0.25) if team == 0 else Color(0.36, 0.36, 0.30)
+	var skin := current_skin()
+	var body: Color = skin["body"] if team == 0 else Color(0.36, 0.36, 0.30)
 	if float(t["hurt"]) > 0.0:
 		body = body.lerp(Color.WHITE, 0.4)
 	draw_set_transform(pos, float(t["ang"]), Vector2(TANK_S, TANK_S))
@@ -2502,7 +2699,7 @@ func _draw_tank_lod(t: Dictionary) -> void:
 	draw_set_transform(pos + Vector2(-4, 0).rotated(float(t["ang"])) * TANK_S, float(t["tur"]), Vector2(TANK_S, TANK_S))
 	draw_rect(Rect2(14, -4, 80, 8), body.darkened(0.3))
 	draw_colored_polygon(tank_turret, body.lightened(0.06))
-	draw_rect(Rect2(-20, -14, 5, 28), Color(1.0, 0.85, 0.1) if team == 0 else Color(0.9, 0.15, 0.1))
+	draw_rect(Rect2(-20, -14, 5, 28), skin["stripe"] if team == 0 else Color(0.9, 0.15, 0.1))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var k := float(t["hp"]) / float(t["max_hp"])
 	if k < 0.999:
@@ -2534,7 +2731,8 @@ func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:
 	var ang := float(t["ang"])
 	var L := 108.0
 	var W := 62.0
-	var body := Color(0.34, 0.39, 0.25) if team == 0 else Color(0.36, 0.36, 0.30)
+	var skin := current_skin()
+	var body: Color = skin["body"] if team == 0 else Color(0.36, 0.36, 0.30)
 	if wreck:
 		body = Color(0.16, 0.15, 0.14)
 	elif float(t["hurt"]) > 0.0:
@@ -2552,6 +2750,13 @@ func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:
 			c.draw_line(Vector2(x, ty - 9), Vector2(x, ty + 9), Color(0.28, 0.28, 0.26), 2.5)
 			x += 10.0
 	c.draw_colored_polygon(tank_hull, body)
+	if team == 0 and not wreck and skin.has("spots"):
+		# Пятна раскраски на корпусе.
+		var spot: Color = skin["spots"]
+		if float(t["hurt"]) > 0.0:
+			spot = spot.lerp(Color.WHITE, 0.4)
+		for sp in [Vector2(-30, -10), Vector2(-8, 12), Vector2(18, -12), Vector2(32, 10), Vector2(-40, 14), Vector2(6, -2)]:
+			c.draw_circle(sp, 7.0, spot)
 	c.draw_polyline(_closed(tank_hull), body.darkened(0.45), 2.0)
 	c.draw_rect(Rect2(-L / 2 + 6, -W / 2 + 6, L - 20, 8), body.darkened(0.15))
 	c.draw_rect(Rect2(-L / 2 + 6, W / 2 - 14, L - 20, 8), body.darkened(0.15))
@@ -2583,7 +2788,7 @@ func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:
 	c.draw_rect(Rect2(6, -12, 8, 6), Color(0.1, 0.1, 0.12))
 	c.draw_line(Vector2(-6, -8), Vector2(14, -8), Color(0.12, 0.12, 0.12), 2.5)
 	if not wreck:
-		var stripe := Color(1.0, 0.85, 0.1) if team == 0 else Color(0.9, 0.15, 0.1)
+		var stripe: Color = skin["stripe"] if team == 0 else Color(0.9, 0.15, 0.1)
 		c.draw_line(Vector2(-18, -16), Vector2(-18, 16), stripe, 3.0)
 	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if wreck:
