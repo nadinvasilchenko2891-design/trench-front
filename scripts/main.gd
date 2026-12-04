@@ -154,6 +154,13 @@ var gifts: Array = []
 var rage_t := 0.0  # «новогодняя ярость» из подарка: урон ×1.5
 var ice_glints: Array = []
 var lod := false
+var santa: Dictionary = {}
+var santa_t := 25.0
+var santa_trail: Array = []
+var santa_flights := 0
+var santa_dropped := 0
+var fireworks: Array = []
+var firework_t := 6.0
 var tanks_killed := 0  # сколько вражеских танков подбито в этом бою
 const GIFT_EVERY := 5  # подарок за каждый 5-й подбитый танк
 var gift_every := GIFT_EVERY
@@ -280,6 +287,8 @@ func _ready() -> void:
 		print("SMOKE: магазин: ", buy_or_select_skin("xmas"), "; ", buy_or_select_skin("gold"), "; раскраска ", current_skin()["name"])
 		save_data["coins"] = coins() + 30000
 		print("SMOKE: новогодние танки: ", buy_or_select_skin("ny_tree"), "; ", buy_or_select_skin("ny_snowman"), "; ", buy_or_select_skin("ny_santa"), "; ", buy_or_select_skin("ny_secret"))
+		save_data["coins"] = coins() + 35000
+		print("SMOKE: легендарный: ", buy_or_select_skin("ny_titan"))
 		var spin1 := spin_wheel()
 		var spin2 := spin_wheel()
 		print("SMOKE: колесо: сектор ", spin1, ", ещё раз ", spin2, ", ", save_data["wheel_msg"], ", монет ", coins())
@@ -595,6 +604,10 @@ const SKINS := [
 	{"id": "ny_secret", "name": "Звезда Нового года", "price": 20000, "body": Color(0.45, 0.75, 0.95), "stripe": Color(1.0, 0.85, 0.2), "deco": "secret",
 		"barrel": Color(1.0, 0.82, 0.25), "secret": true, "bonus": 0.25,
 		"desc": "Переливается северным сиянием, ледяные кристаллы, сияющая звезда. Бонус: +25% брони и урона всем твоим танкам"},
+	# Легендарный новогодний танк.
+	{"id": "ny_titan", "name": "Ледяной Титан", "price": 35000, "body": Color(0.80, 0.92, 1.0), "spots": Color(0.55, 0.80, 0.98), "stripe": Color(0.3, 0.85, 1.0), "deco": "titan",
+		"barrel": Color(0.45, 0.75, 1.0), "legend": true, "bonus": 0.4,
+		"desc": "ЛЕГЕНДАРНЫЙ. Ледяная броня с шипами, вокруг кружат снежинки, на башне снежинка-эмблема. Бонус: +40% брони и урона всем твоим танкам"},
 ]
 var skins := SKINS
 
@@ -859,6 +872,7 @@ func _start_battle() -> void:
 	aim_t = 0.0
 	touches.clear()
 	gifts.clear()
+	_reset_event()
 	rage_t = 0.0
 	tanks_killed = 0
 	decals_dirty = true
@@ -1075,12 +1089,15 @@ func _process(delta: float) -> void:
 		_separate_tanks()
 		_separate_tanks()
 		_update_gifts(dt)
+		_update_event(dt)
 		_update_grad(dt)
 	_rebuild_grid()
 	if winner == -1:
 		_check_mines()
 	_update_shots(dt)
 	_update_fx(dt)
+	if winner != -1:
+		_update_fireworks(dt)
 	perf_us += Time.get_ticks_usec() - t0
 	perf_frames += 1
 	if winner == -1:
@@ -1119,7 +1136,7 @@ func _smoke_script() -> void:
 		[1.0, "tank"], [2.0, "squad"], [3.0, "grad"], [4.0, "bazooka"],
 		[5.0, "drive"], [6.0, "fire"], [7.0, "tapfire"], [9.0, "undrive"],
 		[10.0, "attack"], [14.0, "return"], [16.0, "attack"], [30.0, "grad"],
-		[11.0, "gift"], [15.0, "gifttap"], [17.0, "giftkinds"],
+		[11.0, "gift"], [15.0, "gifttap"], [17.0, "giftkinds"], [3.0, "santa"], [24.0, "santacheck"],
 	]
 	for p in plan:
 		var key := "%s_%s" % [p[0], p[1]]
@@ -1155,6 +1172,11 @@ func _smoke_script() -> void:
 				if not gifts.is_empty():
 					var gp: Vector2 = gifts[0]["pos"]
 					print("SMOKE: подарок нажат: ", _try_tap_gift(gp), ", монеты в бою ", battle_coins)
+			"santa":
+				santa_t = 0.0
+				_launch_firework(get_view_rect())
+			"santacheck":
+				print("SMOKE: Дед Мороз: полётов ", santa_flights, ", сброшено подарков ", santa_dropped, ", салютов в небе ", fireworks.size())
 			"giftkinds":
 				for gk in ["coins", "rage", "heal", "repair", "upgrade"]:
 					open_gift_kind(gk)
@@ -1943,14 +1965,190 @@ const GIFT_LIFE := 45.0  # сколько секунд лежит на земл�
 const GIFT_KINDS := ["coins", "coins", "coins", "rage", "heal", "repair", "upgrade"]
 
 
-func _spawn_gift(pos: Vector2) -> void:
+# ================================================================ новогодний эвент: Дед Мороз и салют
+
+# Дед Мороз пролетает над полем на санях с оленями и сбрасывает подарки
+# (иногда — золотые). Первый раз через 25 секунд боя, потом раз в 50–70 секунд.
+const SANTA_SPEED := 300.0
+const SANTA_DROPS := 4
+
+
+func _reset_event() -> void:
+	santa = {}
+	santa_t = 25.0
+	santa_trail.clear()
+	fireworks.clear()
+	firework_t = rng.randf_range(4.0, 8.0)
+	santa_flights = 0
+
+
+func _start_santa() -> void:
+	var from_left := rng.randf() < 0.5
+	var y := rng.randf_range(350.0, WORLD.y - 350.0)
+	santa = {
+		"pos": Vector2(-200.0 if from_left else WORLD.x + 200.0, y),
+		"dir": 1.0 if from_left else -1.0,
+		"base_y": y,
+		"t": 0.0,
+		"drops": SANTA_DROPS,
+		"next": rng.randf_range(1.0, 2.0),
+	}
+	santa_flights += 1
+	_say("Дед Мороз летит! Лови подарки!")
+
+
+func _update_event(dt: float) -> void:
+	# Дед Мороз.
+	if santa.is_empty():
+		santa_t -= dt
+		if santa_t <= 0.0:
+			_start_santa()
+	else:
+		santa["t"] = float(santa["t"]) + dt
+		var p: Vector2 = santa["pos"]
+		p.x += SANTA_SPEED * float(santa["dir"]) * dt
+		p.y = float(santa["base_y"]) + sin(float(santa["t"]) * 1.3) * 90.0
+		santa["pos"] = p
+		if rng.randf() < 0.6:
+			santa_trail.append({"p": p - Vector2(70.0 * float(santa["dir"]), 0) + Vector2(rng.randf_range(-10, 10), rng.randf_range(-10, 10)), "t": 0.0})
+		santa["next"] = float(santa["next"]) - dt
+		if int(santa["drops"]) > 0 and float(santa["next"]) <= 0.0 and p.x > 650.0 and p.x < WORLD.x - 650.0:
+			santa["next"] = rng.randf_range(1.4, 2.2)
+			santa["drops"] = int(santa["drops"]) - 1
+			_spawn_gift(p, rng.randf() < 0.25)
+			santa_dropped += 1
+		if p.x < -300.0 or p.x > WORLD.x + 300.0:
+			santa = {}
+			santa_t = rng.randf_range(50.0, 70.0)
+	var keep: Array = []
+	for tr in santa_trail:
+		tr["t"] = float(tr["t"]) + dt
+		if float(tr["t"]) < 1.2:
+			keep.append(tr)
+	santa_trail = keep
+	# Праздничный салют где-то в поле зрения.
+	firework_t -= dt
+	if firework_t <= 0.0:
+		firework_t = rng.randf_range(5.0, 10.0)
+		_launch_firework(get_view_rect())
+	_update_fireworks(dt)
+
+
+func _launch_firework(area: Rect2) -> void:
+	var cols := [Color(1.0, 0.3, 0.3), Color(1.0, 0.85, 0.2), Color(0.4, 0.8, 1.0), Color(0.5, 1.0, 0.5), Color(1.0, 0.5, 1.0), Color(1.0, 1.0, 1.0)]
+	var target := area.position + Vector2(rng.randf_range(0.15, 0.85) * area.size.x, rng.randf_range(0.15, 0.5) * area.size.y)
+	fireworks.append({
+		"from": target + Vector2(rng.randf_range(-60, 60), area.size.y * 0.6),
+		"to": target,
+		"t": 0.0,
+		"col": cols[rng.randi() % cols.size()],
+		"col2": cols[rng.randi() % cols.size()],
+		"n": rng.randi_range(14, 22),
+		"rot": rng.randf_range(0.0, TAU),
+	})
+
+
+func _update_fireworks(dt: float) -> void:
+	var keep: Array = []
+	for f in fireworks:
+		f["t"] = float(f["t"]) + dt
+		if float(f["t"]) < 2.4:
+			keep.append(f)
+	fireworks = keep
+
+
+func victory_salute() -> void:
+	var v := get_view_rect()
+	for i in 6:
+		_launch_firework(v)
+		fireworks[fireworks.size() - 1]["t"] = -i * 0.35  # залпы по очереди
+
+
+func _draw_event() -> void:
+	# Искры за санями.
+	for tr in santa_trail:
+		var k := float(tr["t"]) / 1.2
+		draw_circle(tr["p"], 6.0 * (1.0 - k) + 1.0, Color(1.0, 0.9, 0.5, 0.8 * (1.0 - k)))
+	if not santa.is_empty():
+		_draw_santa(santa["pos"], float(santa["dir"]), float(santa["t"]))
+	# Салют.
+	for f in fireworks:
+		var t := float(f["t"])
+		if t < 0.0:
+			continue
+		var from: Vector2 = f["from"]
+		var to: Vector2 = f["to"]
+		if t < 0.8:
+			var p := from.lerp(to, t / 0.8)
+			draw_circle(p, 5.0, Color(1.0, 0.9, 0.6))
+			draw_line(p, p + (from - to).normalized() * 30.0, Color(1.0, 0.7, 0.3, 0.6), 3.0)
+			continue
+		var age := t - 0.8
+		var k := clampf(age / 1.6, 0.0, 1.0)
+		var n := int(f["n"])
+		var col: Color = f["col"]
+		var col2: Color = f["col2"]
+		if age < 0.15:
+			draw_circle(to, 60.0 * (1.0 - age / 0.15) + 10.0, Color(1, 1, 1, 0.5))
+		for i in n:
+			var d := Vector2.from_angle(float(f["rot"]) + i * TAU / n)
+			var p := to + d * 170.0 * sqrt(k) + Vector2(0, 60.0 * k * k)
+			var c := (col if i % 2 == 0 else col2)
+			draw_circle(p, 6.0 * (1.0 - k) + 1.5, Color(c.r, c.g, c.b, 1.0 - k))
+			draw_line(p, p - d * 18.0 * (1.0 - k), Color(c.r, c.g, c.b, 0.5 * (1.0 - k)), 2.0)
+
+
+func _draw_santa(p: Vector2, dir: float, t: float) -> void:
+	# Вид сверху: олени впереди, сани с Дедом Морозом и мешком сзади. Тень на земле.
+	draw_set_transform(p + Vector2(40, 90), 0.0, Vector2(dir, 1.0))
+	draw_rect(Rect2(-60, -14, 120, 28), Color(0, 0, 0, 0.18))
+	draw_circle(Vector2(110, 0), 16.0, Color(0, 0, 0, 0.15))
+	draw_set_transform(p, 0.0, Vector2(dir, 1.0))
+	var bob := sin(t * 10.0) * 3.0
+	# Упряжка: две пары оленей.
+	for pair in 2:
+		var px := 95.0 + pair * 55.0
+		for side in [-1.0, 1.0]:
+			var sd: float = side
+			var rp := Vector2(px, sd * 18.0 + (bob if pair == 0 else -bob))
+			draw_line(Vector2(48, sd * 8.0), rp, Color(0.55, 0.35, 0.15), 2.0)
+			draw_rect(Rect2(rp + Vector2(-18, -7), Vector2(32, 14)), Color(0.55, 0.36, 0.18))
+			draw_circle(rp + Vector2(18, 0), 7.0, Color(0.6, 0.4, 0.2))
+			draw_line(rp + Vector2(16, -4), rp + Vector2(10, -16), Color(0.45, 0.3, 0.15), 2.5)
+			draw_line(rp + Vector2(16, 4), rp + Vector2(10, 16), Color(0.45, 0.3, 0.15), 2.5)
+			if pair == 1:
+				# Рудольф — красный нос.
+				draw_circle(rp + Vector2(26, 0), 3.5, Color(1.0, 0.15, 0.1))
+	# Сани.
+	draw_rect(Rect2(-55, -26, 105, 52), Color(0.72, 0.08, 0.1))
+	draw_rect(Rect2(-55, -26, 105, 6), Color(1.0, 0.82, 0.25))
+	draw_rect(Rect2(-55, 20, 105, 6), Color(1.0, 0.82, 0.25))
+	draw_arc(Vector2(50, -23), 8.0, -PI / 2.0, PI / 2.0, 8, Color(1.0, 0.82, 0.25), 4.0)
+	draw_arc(Vector2(50, 23), 8.0, -PI / 2.0, PI / 2.0, 8, Color(1.0, 0.82, 0.25), 4.0)
+	# Мешок с подарками.
+	draw_circle(Vector2(-32, 0), 20.0, Color(0.55, 0.35, 0.2))
+	draw_rect(Rect2(-44, -14, 12, 12), Color(0.15, 0.5, 0.85))
+	draw_rect(Rect2(-30, 2, 12, 12), Color(0.2, 0.65, 0.3))
+	# Дед Мороз.
+	draw_circle(Vector2(10, 0), 18.0, Color(0.85, 0.1, 0.12))
+	draw_circle(Vector2(18, 0), 11.0, Color.WHITE)
+	draw_circle(Vector2(8, 0), 9.0, Color(0.95, 0.8, 0.7))
+	draw_circle(Vector2(2, 0), 9.0, Color(0.85, 0.1, 0.12))
+	draw_circle(Vector2(-8, 0), 4.5, Color.WHITE)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_draw_label(p + Vector2(0, -44), "Дед Мороз")
+
+
+func _spawn_gift(pos: Vector2, gold: bool = false) -> void:
 	gifts.append({
 		"pos": pos + Vector2(rng.randf_range(-30.0, 30.0), rng.randf_range(-30.0, 30.0)),
 		"t": 0.0,
 		"alive": true,
 		"col": rng.randi() % 3,
+		"gold": gold,
 	})
-	_say("С неба летит подарок!")
+	if not gold:
+		_say("С неба летит подарок!")
 
 
 func _gift_landed(g: Dictionary) -> bool:
@@ -1993,6 +2191,12 @@ func _open_gift(g: Dictionary) -> void:
 	add_stat("gifts")
 	g["alive"] = false
 	booms.append({"pos": g["pos"], "t": 0.3, "r": 40.0})
+	if g.get("gold", false):
+		# Золотой подарок от Деда Мороза — много монет.
+		var n := rng.randi_range(300, 500)
+		battle_coins += n
+		_say("Золотой подарок Деда Мороза: +%d монет!" % n)
+		return
 	var kind: String = GIFT_KINDS[rng.randi() % GIFT_KINDS.size()]
 	open_gift_kind(kind)
 
@@ -2035,6 +2239,8 @@ func _draw_gift(g: Dictionary) -> void:
 	var p: Vector2 = g["pos"]
 	var t := float(g["t"])
 	var box_col: Color = [Color(0.85, 0.12, 0.12), Color(0.15, 0.45, 0.85), Color(0.15, 0.6, 0.25)][int(g["col"])]
+	if g.get("gold", false):
+		box_col = Color(0.95, 0.75, 0.15)
 	var ribbon := Color(1.0, 0.85, 0.2)
 	var k := clampf(t / GIFT_FALL, 0.0, 1.0)
 	# Тень на земле растёт по мере приближения подарка.
@@ -2271,6 +2477,8 @@ func _check_winner() -> void:
 			alive[int(u["team"])] += 1
 	if alive[0] == 0 or alive[1] == 0:
 		winner = 1 if alive[0] == 0 else 0
+		if winner == 0:
+			victory_salute()
 		end_timer = 0.0
 		mode = ""
 		selected = {}
@@ -2540,6 +2748,7 @@ func _draw() -> void:
 	for g in gifts:
 		if g["alive"]:
 			_draw_gift(g)
+	_draw_event()
 	_draw_weather()
 	_draw_light_snow()
 
@@ -2752,6 +2961,19 @@ func _skin_body(skin: Dictionary) -> Color:
 
 
 func _draw_hull_deco(c: CanvasItem, deco: String) -> void:
+	if deco == "titan":
+		# Ледяные шипы по бортам и кружащие вокруг снежинки.
+		for i in 7:
+			var x := -44.0 + i * 15.0
+			c.draw_colored_polygon(PackedVector2Array([Vector2(x - 5, -16), Vector2(x + 5, -16), Vector2(x, -27)]), Color(0.85, 0.95, 1.0))
+			c.draw_colored_polygon(PackedVector2Array([Vector2(x - 5, 16), Vector2(x + 5, 16), Vector2(x, 27)]), Color(0.85, 0.95, 1.0))
+		for i in 6:
+			var a := t_total * 1.2 + i * TAU / 6.0
+			var sp := Vector2(cos(a) * 70.0, sin(a) * 48.0)
+			for k in 3:
+				var d := Vector2.from_angle(k * PI / 3.0 + t_total) * 7.0
+				c.draw_line(sp - d, sp + d, Color(0.9, 0.97, 1.0, 0.9), 2.0)
+		return
 	# Новогодние украшения на корпусе (координаты корпуса до масштабирования).
 	var lights := [Color(1.0, 0.2, 0.2), Color(1.0, 0.85, 0.2), Color(0.3, 0.7, 1.0), Color(0.3, 1.0, 0.4)]
 	var blink := int(t_total * 3.0)
@@ -2789,6 +3011,14 @@ func _draw_hull_deco(c: CanvasItem, deco: String) -> void:
 
 
 func _draw_turret_deco(c: CanvasItem, deco: String) -> void:
+	if deco == "titan":
+		# Синяя снежинка-эмблема с сиянием.
+		c.draw_circle(Vector2(-4, 0), 17.0, Color(0.6, 0.85, 1.0, 0.45))
+		for k in 3:
+			var d := Vector2.from_angle(k * PI / 3.0 + t_total * 0.5) * 13.0
+			c.draw_line(Vector2(-4, 0) - d, Vector2(-4, 0) + d, Color(0.15, 0.45, 0.95), 3.5)
+		c.draw_circle(Vector2(-4, 0), 4.0, Color.WHITE)
+		return
 	# Украшения на башне (координаты башни до масштабирования).
 	match deco:
 		"tree":

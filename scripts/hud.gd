@@ -234,6 +234,10 @@ func _draw_mm_units() -> void:
 			mm_units.draw_rect(Rect2(p - Vector2(3, 3), Vector2(6, 6)), col)
 		else:
 			mm_units.draw_rect(Rect2(p - Vector2(1, 1), Vector2(2, 2)), col)
+	if not main.santa.is_empty():
+		# Дед Мороз на мини-карте — золотая точка.
+		var sp: Vector2 = (main.santa["pos"] as Vector2) * k
+		mm_units.draw_circle(sp, 5.0, Color(1.0, 0.85, 0.2))
 	var view: Rect2 = main.get_view_rect()
 	var vr := Rect2(view.position * k, view.size * k).intersection(r)
 	mm_units.draw_rect(vr, Color.WHITE, false, 1.5)

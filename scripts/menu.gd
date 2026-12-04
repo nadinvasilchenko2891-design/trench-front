@@ -478,6 +478,14 @@ func _draw_skin_preview(c: Control, sk: Dictionary, hidden: bool) -> void:
 	c.draw_circle(p + Vector2(-4, 0), 17.0, body.lightened(0.08))
 	c.draw_line(p + Vector2(-16, -13), p + Vector2(-16, 13), sk["stripe"], 4.0)
 	match deco:
+		"titan":
+			for i in 5:
+				var x := -40.0 + i * 20.0
+				c.draw_colored_polygon(PackedVector2Array([p + Vector2(x - 4, -16), p + Vector2(x + 4, -16), p + Vector2(x, -26)]), Color(0.85, 0.95, 1.0))
+				c.draw_colored_polygon(PackedVector2Array([p + Vector2(x - 4, 16), p + Vector2(x + 4, 16), p + Vector2(x, 26)]), Color(0.85, 0.95, 1.0))
+			for k in 3:
+				var d := Vector2.from_angle(k * PI / 3.0) * 11.0
+				c.draw_line(p + Vector2(-4, 0) - d, p + Vector2(-4, 0) + d, Color(0.15, 0.45, 0.95), 3.0)
 		"tree":
 			c.draw_colored_polygon(PackedVector2Array([p + Vector2(-16, 8), p + Vector2(8, 8), p + Vector2(-4, -16)]), Color(0.1, 0.5, 0.2))
 			c.draw_circle(p + Vector2(-4, -17), 4.0, Color(1.0, 0.85, 0.2))
@@ -523,7 +531,11 @@ func _build_shop() -> void:
 		col.custom_minimum_size = Vector2(620, 0)
 		row.add_child(col)
 		var title := "СЕКРЕТНЫЙ ТАНК ???" if hidden else str(sk["name"])
+		if sk.get("legend", false):
+			title = "ЛЕГЕНДАРНЫЙ: " + title
 		var title_col := Color(1.0, 0.55, 0.9) if sk.get("secret", false) else (Color(0.6, 1.0, 0.6) if sk.has("deco") else Color(1.0, 0.85, 0.35))
+		if sk.get("legend", false):
+			title_col = Color(0.45, 0.85, 1.0)
 		col.add_child(_label(title, 26, title_col))
 		var desc := ""
 		if hidden:
