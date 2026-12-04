@@ -114,6 +114,7 @@ func _button(text: String, min_size: Vector2, font_size: int = 22) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = min_size
 	b.add_theme_font_size_override("font_size", font_size)
+	b.pressed.connect(func(): main.sfx("click", -10.0))
 	return b
 
 
@@ -183,6 +184,16 @@ func rebuild() -> void:
 	root.add_child(head_row)
 	head_row.add_child(_label("ОКОПНЫЙ ФРОНТ", 40, Color(1.0, 0.85, 0.35)))
 	head_row.add_child(_label("Монеты: %d" % main.coins(), 30, Color(1.0, 0.85, 0.3)))
+	var snd := _button("ЗВУК: " + ("ВКЛ" if main.save_data.get("sound", true) else "ВЫКЛ"), Vector2(150, 50), 18)
+	snd.pressed.connect(func():
+		main.toggle_sound()
+		rebuild())
+	head_row.add_child(snd)
+	var mus := _button("МУЗЫКА: " + ("ВКЛ" if main.save_data.get("music", true) else "ВЫКЛ"), Vector2(170, 50), 18)
+	mus.pressed.connect(func():
+		main.toggle_music()
+		rebuild())
+	head_row.add_child(mus)
 	var sub := _label("С Новым годом, боец!  Подарок за каждый 5-й подбитый танк врага", 18, Color(1.0, 0.45, 0.45))
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(sub)
@@ -339,6 +350,7 @@ func _cal_button(text: String, col: Color, border: Color) -> Button:
 func _open_window(n: int) -> void:
 	var got: String = main.open_calendar(n)
 	if got != "":
+		main.sfx("gift", -3.0)
 		cal_msg = "%d декабря: %s" % [n, got]
 	rebuild()
 
@@ -391,7 +403,8 @@ func _build_calendar() -> void:
 # ---------------------------------------------------------------- достижения
 
 func _claim(id: String) -> void:
-	main.claim_achievement(id)
+	if main.claim_achievement(id) > 0:
+		main.sfx("coin", -3.0)
 	rebuild()
 
 
@@ -441,6 +454,7 @@ func _build_achievements() -> void:
 
 func _shop_action(id: String) -> void:
 	shop_msg = main.buy_or_select_skin(id)
+	main.sfx("coin", -4.0)
 	rebuild()
 
 
@@ -583,6 +597,7 @@ func start_spin() -> void:
 	spin_to = wheel_angle + 5.0 * TAU + fposmod(base - wheel_angle, TAU)
 	spin_t = 0.0
 	spinning = true
+	main.sfx("bells", -5.0)
 	wheel_note = ""
 	rebuild()
 
@@ -598,6 +613,7 @@ func _update_spin(delta: float) -> void:
 		wheel_ctrl.queue_redraw()
 	if p >= 1.0:
 		spinning = false
+		main.sfx("win", -4.0)
 		wheel_angle = fposmod(wheel_angle, TAU)
 		rebuild()
 

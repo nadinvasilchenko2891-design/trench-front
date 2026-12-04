@@ -216,6 +216,9 @@ var press_pos := Vector2.ZERO
 
 var menu
 var minigame
+var audio
+var paused := false
+var game_speed := 1  # 1 — обычная скорость боя, 2 — ускорение
 var in_battle := false
 var mission_idx := 0
 var cfg: Dictionary = {}
@@ -268,6 +271,11 @@ func _ready() -> void:
 	minigame = preload("res://scripts/minigames.gd").new()
 	minigame.main = self
 	mg_layer.add_child(minigame)
+	# Звук и музыка.
+	audio = preload("res://scripts/audio.gd").new()
+	add_child(audio)
+	audio.sound_on = bool(save_data.get("sound", true))
+	audio.music_on = bool(save_data.get("music", true)) and not smoke
 	if smoke:
 		save_data = _new_save()
 		save_data["coins"] = 5000
@@ -384,7 +392,7 @@ func _new_save() -> Dictionary:
 	for u in UPGRADES:
 		up[u["id"]] = 0
 	return {"coins": 0, "up": up, "done": {}, "mg_best": {}, "cal": {}, "stats": {}, "ach": {},
-		"skins": {"base": true}, "skin": "base", "spin_day": "", "wheel_msg": ""}
+		"skins": {"base": true}, "skin": "base", "spin_day": "", "wheel_msg": "", "sound": true, "music": true}
 
 
 func _load_save() -> void:
@@ -414,6 +422,8 @@ func _load_save() -> void:
 	save_data["skin"] = str(d.get("skin", "base"))
 	save_data["spin_day"] = str(d.get("spin_day", ""))
 	save_data["wheel_msg"] = str(d.get("wheel_msg", ""))
+	save_data["sound"] = bool(d.get("sound", true))
+	save_data["music"] = bool(d.get("music", true))
 	var cal_in = d.get("cal", {})
 	if cal_in is Dictionary:
 		for k in cal_in.keys():
@@ -460,6 +470,7 @@ func mission_open(i: int) -> bool:
 
 
 func start_mission(i: int) -> void:
+	paused = false
 	mission_idx = clampi(i, 0, missions.size() - 1)
 	cfg = missions[mission_idx]
 	theme = THEMES[int(cfg.get("theme", 0))]
@@ -480,9 +491,51 @@ func _notification(what: int) -> void:
 	if minigame != null and minigame.visible:
 		close_minigame()
 	elif in_battle:
-		go_menu()
+		if winner != -1:
+			go_menu()
+		else:
+			toggle_pause()
 	elif menu != null:
 		menu.go_back()
+
+
+# ================================================================ звук, пауза, скорость
+
+func sfx(name: String, volume_db: float = -6.0) -> void:
+	if audio != null:
+		audio.play(name, volume_db)
+
+
+func _sfx_at(name: String, pos: Vector2, volume_db: float) -> void:
+	# Звуки боя слышно, только если это происходит на экране или рядом.
+	if get_view_rect().grow(250.0).has_point(pos):
+		sfx(name, volume_db)
+
+
+func toggle_sound() -> void:
+	save_data["sound"] = not bool(save_data.get("sound", true))
+	audio.sound_on = save_data["sound"]
+	write_save()
+
+
+func toggle_music() -> void:
+	save_data["music"] = not bool(save_data.get("music", true))
+	audio.set_music(save_data["music"])
+	write_save()
+
+
+func toggle_pause() -> void:
+	if not in_battle or winner != -1:
+		return
+	paused = not paused
+	touches.clear()
+	joy = Vector2.ZERO
+	joy_index = -1
+
+
+func toggle_speed() -> void:
+	game_speed = 2 if game_speed == 1 else 1
+	_say("Скорость боя ×%d" % game_speed)
 
 
 func start_minigame(id: String) -> void:
@@ -1080,6 +1133,15 @@ func _process(delta: float) -> void:
 	if smoke:
 		_smoke_script()
 	var t0 := Time.get_ticks_usec()
+	var steps := 0 if (paused and not smoke) else game_speed
+	for _step in steps:
+		_battle_step(dt)
+	perf_us += Time.get_ticks_usec() - t0
+	perf_frames += 1
+	_after_battle_step(dt)
+
+
+func _battle_step(dt: float) -> void:
 	if winner == -1:
 		battle_time += dt
 		aim_t -= dt
@@ -1098,8 +1160,6 @@ func _process(delta: float) -> void:
 	_update_fx(dt)
 	if winner != -1:
 		_update_fireworks(dt)
-	perf_us += Time.get_ticks_usec() - t0
-	perf_frames += 1
 	if winner == -1:
 		_check_winner()
 	else:
@@ -1115,6 +1175,9 @@ func _process(delta: float) -> void:
 		print("SMOKE: погода «%s» ок, миссия %d" % [theme["name"], mission_idx + 1])
 		battles += 1
 		start_mission(32 + (mission_idx - 31) % 6 if mission_idx < 37 else missions.size() - 1)
+
+
+func _after_battle_step(dt: float) -> void:
 	if message_t > 0.0:
 		message_t -= dt
 	if drive and not driven.is_empty():
@@ -1136,7 +1199,7 @@ func _smoke_script() -> void:
 		[1.0, "tank"], [2.0, "squad"], [3.0, "grad"], [4.0, "bazooka"],
 		[5.0, "drive"], [6.0, "fire"], [7.0, "tapfire"], [9.0, "undrive"],
 		[10.0, "attack"], [14.0, "return"], [16.0, "attack"], [30.0, "grad"],
-		[11.0, "gift"], [15.0, "gifttap"], [17.0, "giftkinds"], [3.0, "santa"], [24.0, "santacheck"],
+		[11.0, "gift"], [15.0, "gifttap"], [17.0, "giftkinds"], [3.0, "santa"], [24.0, "santacheck"], [6.0, "pause"],
 	]
 	for p in plan:
 		var key := "%s_%s" % [p[0], p[1]]
@@ -1175,6 +1238,14 @@ func _smoke_script() -> void:
 			"santa":
 				santa_t = 0.0
 				_launch_firework(get_view_rect())
+			"pause":
+				toggle_pause()
+				var bt := battle_time
+				toggle_pause()
+				toggle_speed()
+				toggle_speed()
+				sfx("gift")
+				print("SMOKE: пауза и скорость ок, звуков готово ", audio.sounds.size(), ", нот в мелодии ", audio.song.size(), ", время боя ", snappedf(bt, 0.1))
 			"santacheck":
 				print("SMOKE: Дед Мороз: полётов ", santa_flights, ", сброшено подарков ", santa_dropped, ", салютов в небе ", fireworks.size())
 			"giftkinds":
@@ -1349,7 +1420,7 @@ func _say(text: String) -> void:
 # ================================================================ ввод
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not in_battle:
+	if not in_battle or paused:
 		return
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
@@ -1853,6 +1924,13 @@ func _spawn_shot(from: Vector2, to: Vector2, team: int, dmg: float, spread: floa
 	if d.length() < 1.0:
 		return
 	var v := d.normalized().rotated(rng.randf_range(-spread, spread)) * speed
+	match kind:
+		"bullet":
+			_sfx_at("shot", from, -16.0)
+		"shell":
+			_sfx_at("cannon", from, -5.0)
+		_:
+			_sfx_at("rocket", from, -9.0)
 	shots.append({
 		"pos": from,
 		"vel": v,
@@ -1896,6 +1974,7 @@ func _update_shots(dt: float) -> void:
 
 
 func _explode(pos: Vector2, team: int, dmg: float, radius: float, kind: String) -> void:
+	_sfx_at("boom", pos, -4.0 if kind == "mine" else -7.0)
 	booms.append({"pos": pos, "t": 0.0, "r": radius})
 	craters.append({"pos": pos, "r": radius * 0.45})
 	if craters.size() > 160:
@@ -1994,6 +2073,7 @@ func _start_santa() -> void:
 		"next": rng.randf_range(1.0, 2.0),
 	}
 	santa_flights += 1
+	sfx("bells", -4.0)
 	_say("Дед Мороз летит! Лови подарки!")
 
 
@@ -2051,7 +2131,10 @@ func _launch_firework(area: Rect2) -> void:
 func _update_fireworks(dt: float) -> void:
 	var keep: Array = []
 	for f in fireworks:
-		f["t"] = float(f["t"]) + dt
+		var before := float(f["t"])
+		f["t"] = before + dt
+		if before < 0.8 and float(f["t"]) >= 0.8:
+			sfx("pop", -12.0)
 		if float(f["t"]) < 2.4:
 			keep.append(f)
 	fireworks = keep
@@ -2191,6 +2274,7 @@ func _open_gift(g: Dictionary) -> void:
 	add_stat("gifts")
 	g["alive"] = false
 	booms.append({"pos": g["pos"], "t": 0.3, "r": 40.0})
+	sfx("coin" if g.get("gold", false) else "gift", -3.0)
 	if g.get("gold", false):
 		# Золотой подарок от Деда Мороза — много монет.
 		var n := rng.randi_range(300, 500)
@@ -2479,6 +2563,7 @@ func _check_winner() -> void:
 		winner = 1 if alive[0] == 0 else 0
 		if winner == 0:
 			victory_salute()
+		sfx("win" if winner == 0 else "lose", -3.0)
 		end_timer = 0.0
 		mode = ""
 		selected = {}

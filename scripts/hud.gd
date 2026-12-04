@@ -11,6 +11,9 @@ var buttons: Dictionary = {}
 var bar: HBoxContainer
 var cmd_btn: Button
 var end_box: HBoxContainer
+var pause_btn: Button
+var pause_box: VBoxContainer
+var pause_buttons: Dictionary = {}
 var mm_bg: Control  # мини-карта: местность (рисуется редко)
 var mm_units: Control  # мини-карта: бойцы и танки
 var mm_timer := 0.0
@@ -40,6 +43,22 @@ func _ready() -> void:
 	cmd_btn.pressed.connect(Callable(main, "toggle_drive"))
 	add_child(cmd_btn)
 
+	# Пауза: кнопка сверху справа и меню паузы.
+	pause_btn = _make_button("II")
+	pause_btn.custom_minimum_size = Vector2(84, 56)
+	pause_btn.pressed.connect(Callable(main, "toggle_pause"))
+	add_child(pause_btn)
+	pause_box = VBoxContainer.new()
+	pause_box.add_theme_constant_override("separation", 12)
+	add_child(pause_box)
+	for item in [["resume", "ПРОДОЛЖИТЬ", "toggle_pause"], ["speed", "", "toggle_speed"], ["sound", "", "toggle_sound"],
+			["music", "", "toggle_music"], ["menu", "В МЕНЮ", "go_menu"]]:
+		var pb := _make_button(item[1])
+		pb.custom_minimum_size = Vector2(380, 74)
+		pb.pressed.connect(Callable(main, item[2]))
+		pause_box.add_child(pb)
+		pause_buttons[item[0]] = pb
+
 	end_box = HBoxContainer.new()
 	end_box.add_theme_constant_override("separation", 30)
 	add_child(end_box)
@@ -59,6 +78,7 @@ func _make_button(text: String) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(140, 84)
 	b.add_theme_font_size_override("font_size", 24)
+	b.pressed.connect(func(): main.sfx("click", -10.0))
 	return b
 
 
@@ -91,8 +111,19 @@ func _process(_delta: float) -> void:
 		mm_units.queue_redraw()
 	var fighting: bool = main.winner == -1
 	var driving: bool = main.drive
-	bar.visible = fighting and not driving
-	cmd_btn.visible = fighting and driving
+	var is_paused: bool = main.paused
+	bar.visible = fighting and not driving and not is_paused
+	cmd_btn.visible = fighting and driving and not is_paused
+	pause_btn.visible = fighting and not is_paused
+	pause_btn.size = pause_btn.get_combined_minimum_size()
+	pause_btn.position = Vector2(size.x - pause_btn.size.x - 8.0, 4.0)
+	pause_box.visible = fighting and is_paused
+	if pause_box.visible:
+		pause_buttons["speed"].text = "СКОРОСТЬ БОЯ: ×%d" % main.game_speed
+		pause_buttons["sound"].text = "ЗВУК: " + ("ВКЛ" if main.save_data.get("sound", true) else "ВЫКЛ")
+		pause_buttons["music"].text = "МУЗЫКА: " + ("ВКЛ" if main.save_data.get("music", true) else "ВЫКЛ")
+		pause_box.size = pause_box.get_combined_minimum_size()
+		pause_box.position = (size - pause_box.size) / 2.0 + Vector2(0, 30)
 	end_box.visible = not fighting
 	bar.size = bar.get_combined_minimum_size()
 	bar.position = Vector2(12, size.y - bar.size.y - 12)
@@ -111,6 +142,9 @@ func _process(_delta: float) -> void:
 func is_over_ui(pos: Vector2) -> bool:
 	var all: Array = buttons.values()
 	all.append(cmd_btn)
+	all.append(pause_btn)
+	for pb in pause_buttons.values():
+		all.append(pb)
 	for c in end_box.get_children():
 		all.append(c)
 	for b in all:
@@ -163,7 +197,12 @@ func _draw() -> void:
 	var ours := "Наши: %d бойцов, %d танков" % [main.count_alive(0, false), main.count_alive(0, true)]
 	var theirs := "Враги: %d бойцов, %d танков" % [main.count_alive(1, false), main.count_alive(1, true)]
 	draw_string(font, Vector2(20, 40), ours, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.8, 0.2))
-	draw_string(font, Vector2(size.x - 520, 40), theirs, HORIZONTAL_ALIGNMENT_RIGHT, 500, 20, Color(0.95, 0.3, 0.3))
+	draw_string(font, Vector2(size.x - 610, 40), theirs, HORIZONTAL_ALIGNMENT_RIGHT, 500, 20, Color(0.95, 0.3, 0.3))
+	if main.game_speed > 1:
+		draw_string(font, Vector2(size.x - 160, 100), "×%d" % main.game_speed, HORIZONTAL_ALIGNMENT_RIGHT, 60, 28, Color(1.0, 0.85, 0.3))
+	if main.paused and main.winner == -1:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+		draw_string(font, Vector2(0, size.y / 2.0 - 170.0), "ПАУЗА", HORIZONTAL_ALIGNMENT_CENTER, size.x, 56, Color(1.0, 0.85, 0.3))
 
 	if main.winner == -1:
 		var hint: String = main.get_hint()

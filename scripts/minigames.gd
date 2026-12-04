@@ -108,6 +108,7 @@ func _button(text: String, min_size: Vector2, col: Color) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = min_size
 	b.add_theme_font_size_override("font_size", 26)
+	b.pressed.connect(func(): main.sfx("click", -10.0))
 	for st in ["normal", "hover", "pressed"]:
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = col if st == "normal" else (col.lightened(0.15) if st == "hover" else col.darkened(0.2))
@@ -221,6 +222,7 @@ func _finish(win: bool) -> void:
 		"safe":
 			reward = maxi(80, 300 - (attempts.size() - 1) * 20) if win else 20
 	main.finish_minigame(game, reward)
+	main.sfx("win" if win else "coin", -3.0)
 	if win and GAMES[game].get("code", false) and main.smoke:
 		print("SMOKE: показан секретный код ", SECRET_CODE, " в игре ", game)
 
@@ -332,6 +334,7 @@ func _tap(p: Vector2) -> void:
 
 func _splash(p: Vector2) -> void:
 	splashes.append({"p": p, "t": 0.0})
+	main.sfx("pop", -12.0)
 
 
 # ================================================================ «Поймай подарки»
