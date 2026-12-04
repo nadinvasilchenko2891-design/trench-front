@@ -278,6 +278,8 @@ func _ready() -> void:
 		menu._turn("g", -2)
 		menu.set_page("calendar")
 		print("SMOKE: магазин: ", buy_or_select_skin("xmas"), "; ", buy_or_select_skin("gold"), "; раскраска ", current_skin()["name"])
+		save_data["coins"] = coins() + 30000
+		print("SMOKE: новогодние танки: ", buy_or_select_skin("ny_tree"), "; ", buy_or_select_skin("ny_snowman"), "; ", buy_or_select_skin("ny_santa"), "; ", buy_or_select_skin("ny_secret"))
 		var spin1 := spin_wheel()
 		var spin2 := spin_wheel()
 		print("SMOKE: колесо: сектор ", spin1, ", ещё раз ", spin2, ", ", save_data["wheel_msg"], ", монет ", coins())
@@ -582,6 +584,17 @@ const SKINS := [
 	{"id": "xmas", "name": "Новогодняя", "price": 1500, "body": Color(0.75, 0.10, 0.12), "spots": Color(0.97, 0.97, 1.0), "stripe": Color(0.3, 0.9, 0.35)},
 	{"id": "tiger", "name": "Тигровая", "price": 2500, "body": Color(0.90, 0.55, 0.12), "spots": Color(0.15, 0.10, 0.06), "stripe": Color(1.0, 1.0, 1.0)},
 	{"id": "gold", "name": "Золотая", "price": 5000, "body": Color(0.92, 0.75, 0.25), "spots": Color(1.0, 0.92, 0.55), "stripe": Color(0.85, 0.15, 0.1)},
+	# Новогодние танки — с украшениями (deco), они видны в бою.
+	{"id": "ny_tree", "name": "Ёлочный", "price": 3000, "body": Color(0.12, 0.45, 0.20), "stripe": Color(1.0, 0.85, 0.2), "deco": "tree",
+		"desc": "Зелёный, с мигающей гирляндой и ёлочкой на башне"},
+	{"id": "ny_snowman", "name": "Снеговик", "price": 3500, "body": Color(0.95, 0.96, 1.0), "stripe": Color(0.85, 0.12, 0.12), "deco": "snowman",
+		"barrel": Color(1.0, 0.5, 0.1), "desc": "Белый, ствол-морковка, шарф и цилиндр"},
+	{"id": "ny_santa", "name": "Дед Мороз", "price": 4000, "body": Color(0.78, 0.10, 0.12), "stripe": Color(1.0, 1.0, 1.0), "deco": "santa",
+		"desc": "Красный с белой опушкой, поясом, шапкой и подарком"},
+	# Секретный новогодний танк: пока не куплен — скрыт. Даёт бонус всем нашим танкам.
+	{"id": "ny_secret", "name": "Звезда Нового года", "price": 20000, "body": Color(0.45, 0.75, 0.95), "stripe": Color(1.0, 0.85, 0.2), "deco": "secret",
+		"barrel": Color(1.0, 0.82, 0.25), "secret": true, "bonus": 0.25,
+		"desc": "Переливается северным сиянием, ледяные кристаллы, сияющая звезда. Бонус: +25% брони и урона всем твоим танкам"},
 ]
 var skins := SKINS
 
@@ -951,7 +964,14 @@ func _start_battle() -> void:
 			n_our_tanks += 1
 	var sasha: Dictionary = tanks[n_our_tanks / 2]
 	sasha["hero"] = "Саша"
-	var sasha_k := tank_hp_k * (1.0 + 0.25 * level("sasha"))
+	# Бонус секретного танка: +25% брони и урона всем нашим танкам.
+	var sk_bonus := 1.0 + float(current_skin().get("bonus", 0.0))
+	for t in tanks:
+		if int(t["team"]) == 0:
+			t["hp"] = float(t["hp"]) * sk_bonus
+			t["max_hp"] = float(t["max_hp"]) * sk_bonus
+			t["dmg"] = float(t["dmg"]) * sk_bonus
+	var sasha_k := tank_hp_k * sk_bonus * (1.0 + 0.25 * level("sasha"))
 	sasha["hp"] = 450.0 * sasha_k
 	sasha["max_hp"] = 450.0 * sasha_k
 	var rk := float(theme.get("range_k", 1.0))
@@ -2690,7 +2710,7 @@ func _draw_tank_lod(t: Dictionary) -> void:
 	var pos: Vector2 = t["pos"]
 	var team: int = t["team"]
 	var skin := current_skin()
-	var body: Color = skin["body"] if team == 0 else Color(0.36, 0.36, 0.30)
+	var body: Color = _skin_body(skin) if team == 0 else Color(0.36, 0.36, 0.30)
 	if float(t["hurt"]) > 0.0:
 		body = body.lerp(Color.WHITE, 0.4)
 	draw_set_transform(pos, float(t["ang"]), Vector2(TANK_S, TANK_S))
@@ -2723,6 +2743,88 @@ func _draw_shots_batched(view: Rect2) -> void:
 		draw_multiline(lines, Color(1.0, 0.9, 0.5), 2.0)
 
 
+func _skin_body(skin: Dictionary) -> Color:
+	# Секретный танк переливается цветами северного сияния.
+	if skin.get("deco", "") == "secret":
+		var k := 0.5 + 0.5 * sin(t_total * 1.2)
+		return Color(0.35, 0.85, 0.95).lerp(Color(0.65, 0.45, 0.95), k)
+	return skin["body"]
+
+
+func _draw_hull_deco(c: CanvasItem, deco: String) -> void:
+	# Новогодние украшения на корпусе (координаты корпуса до масштабирования).
+	var lights := [Color(1.0, 0.2, 0.2), Color(1.0, 0.85, 0.2), Color(0.3, 0.7, 1.0), Color(0.3, 1.0, 0.4)]
+	var blink := int(t_total * 3.0)
+	match deco:
+		"tree":
+			# Гирлянда по краю корпуса.
+			for i in 12:
+				var x := -46.0 + i * 8.5
+				var on := (i + blink) % 2 == 0
+				var col: Color = lights[i % 4]
+				c.draw_circle(Vector2(x, -15), 3.5, col if on else col.darkened(0.6))
+				c.draw_circle(Vector2(x, 15), 3.5, col if not on else col.darkened(0.6))
+		"snowman":
+			# Пуговицы-угольки по центру.
+			for i in 4:
+				c.draw_circle(Vector2(-30 + i * 18, 0), 4.0, Color(0.1, 0.1, 0.1))
+		"santa":
+			# Белая меховая опушка и пояс с золотой пряжкой, подарок на корме.
+			c.draw_rect(Rect2(-50, -18, 100, 6), Color(0.97, 0.97, 1.0))
+			c.draw_rect(Rect2(-50, 12, 100, 6), Color(0.97, 0.97, 1.0))
+			c.draw_rect(Rect2(8, -18, 7, 36), Color(0.1, 0.08, 0.06))
+			c.draw_rect(Rect2(6, -5, 11, 10), Color(1.0, 0.82, 0.2))
+			c.draw_rect(Rect2(-50, -9, 16, 18), Color(0.15, 0.55, 0.25))
+			c.draw_rect(Rect2(-44, -9, 4, 18), Color(1.0, 0.85, 0.2))
+		"secret":
+			# Ледяные кристаллы и гирлянда.
+			for p in [Vector2(-36, -8), Vector2(-14, 10), Vector2(10, -10), Vector2(34, 8)]:
+				var pp: Vector2 = p
+				c.draw_colored_polygon(PackedVector2Array([pp + Vector2(0, -8), pp + Vector2(6, 0), pp + Vector2(0, 8), pp + Vector2(-6, 0)]), Color(0.9, 0.97, 1.0, 0.9))
+			for i in 12:
+				var x := -46.0 + i * 8.5
+				var col: Color = lights[(i + blink) % 4]
+				c.draw_circle(Vector2(x, -16), 3.0, col)
+				c.draw_circle(Vector2(x, 16), 3.0, col)
+
+
+func _draw_turret_deco(c: CanvasItem, deco: String) -> void:
+	# Украшения на башне (координаты башни до масштабирования).
+	match deco:
+		"tree":
+			# Маленькая ёлочка со звездой.
+			for i in 3:
+				var w := 14.0 - i * 4.0
+				var y0 := 6.0 - i * 7.0
+				c.draw_colored_polygon(PackedVector2Array([Vector2(-6 - w, y0), Vector2(-6 + w, y0), Vector2(-6, y0 - 12)]), Color(0.08, 0.38 + i * 0.06, 0.16))
+			c.draw_circle(Vector2(-6, -21), 4.5, Color(1.0, 0.85, 0.2))
+		"snowman":
+			# Красный шарф и чёрный цилиндр.
+			c.draw_rect(Rect2(-26, -3, 46, 6), Color(0.85, 0.12, 0.12))
+			c.draw_rect(Rect2(-26, 3, 8, 12), Color(0.85, 0.12, 0.12))
+			c.draw_circle(Vector2(-4, 0), 13.0, Color(0.08, 0.08, 0.1))
+			c.draw_circle(Vector2(-4, 0), 8.0, Color(0.15, 0.15, 0.18))
+		"santa":
+			# Шапка Деда Мороза с помпоном.
+			c.draw_circle(Vector2(-4, 0), 15.0, Color(0.97, 0.97, 1.0))
+			c.draw_colored_polygon(PackedVector2Array([Vector2(-16, -6), Vector2(8, -6), Vector2(-20, -30)]), Color(0.8, 0.08, 0.1))
+			c.draw_circle(Vector2(-4, 0), 11.0, Color(0.8, 0.08, 0.1))
+			c.draw_circle(Vector2(-21, -31), 6.0, Color.WHITE)
+		"secret":
+			# Большая сияющая звезда с крутящимися лучами.
+			var rot := t_total * 1.5
+			for i in 8:
+				var d := Vector2.from_angle(rot + i * TAU / 8.0)
+				c.draw_line(Vector2(-4, 0) + d * 14.0, Vector2(-4, 0) + d * 30.0, Color(1.0, 0.95, 0.6, 0.6), 3.0)
+			var pts := PackedVector2Array()
+			for i in 10:
+				var a := -PI / 2.0 + i * PI / 5.0 + rot * 0.3
+				var rr := 14.0 if i % 2 == 0 else 6.0
+				pts.append(Vector2(-4, 0) + Vector2(cos(a), sin(a)) * rr)
+			c.draw_circle(Vector2(-4, 0), 18.0, Color(1.0, 0.9, 0.4, 0.35))
+			c.draw_colored_polygon(pts, Color(1.0, 0.85, 0.2))
+
+
 func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:
 	# Танк в стиле «Измаил: Последний рубеж»: гусеницы с траками, корпус с полками
 	# и решётками моторного отсека, круглая башня с блоками защиты и длинным стволом.
@@ -2732,7 +2834,7 @@ func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:
 	var L := 108.0
 	var W := 62.0
 	var skin := current_skin()
-	var body: Color = skin["body"] if team == 0 else Color(0.36, 0.36, 0.30)
+	var body: Color = _skin_body(skin) if team == 0 else Color(0.36, 0.36, 0.30)
 	if wreck:
 		body = Color(0.16, 0.15, 0.14)
 	elif float(t["hurt"]) > 0.0:
@@ -2758,6 +2860,7 @@ func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:
 		for sp in [Vector2(-30, -10), Vector2(-8, 12), Vector2(18, -12), Vector2(32, 10), Vector2(-40, 14), Vector2(6, -2)]:
 			c.draw_circle(sp, 7.0, spot)
 	c.draw_polyline(_closed(tank_hull), body.darkened(0.45), 2.0)
+	var deco: String = skin.get("deco", "") if team == 0 and not wreck else ""
 	c.draw_rect(Rect2(-L / 2 + 6, -W / 2 + 6, L - 20, 8), body.darkened(0.15))
 	c.draw_rect(Rect2(-L / 2 + 6, W / 2 - 14, L - 20, 8), body.darkened(0.15))
 	for i in 5:
@@ -2765,6 +2868,8 @@ func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:
 	c.draw_circle(Vector2(-L / 2 + 14, -W / 2 + 22), 5.0, body.darkened(0.25))
 	c.draw_circle(Vector2(-L / 2 + 14, W / 2 - 22), 5.0, body.darkened(0.25))
 	c.draw_rect(Rect2(L / 2 - 22, -6, 10, 12), body.darkened(0.3))
+	if deco != "":
+		_draw_hull_deco(c, deco)
 	# Тяжёлые вражеские танки (с 9-й миссии) — бортовые экраны.
 	if team == 1 and mission_idx >= 8 and not wreck:
 		for side in [-1.0, 1.0]:
@@ -2774,7 +2879,8 @@ func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:
 	var tur := float(t["tur"])
 	c.draw_set_transform(pos + Vector2(-4, 0).rotated(ang) * TANK_S, tur, sc)
 	var rk := float(t["recoil"]) * 8.0
-	c.draw_rect(Rect2(14 - rk, -3.5, 78, 7), body.darkened(0.25))
+	var barrel: Color = skin["barrel"] if deco != "" and skin.has("barrel") else body.darkened(0.25)
+	c.draw_rect(Rect2(14 - rk, -3.5, 78, 7), barrel)
 	c.draw_rect(Rect2(40 - rk, -4.5, 12, 9), body.darkened(0.35))
 	c.draw_rect(Rect2(88 - rk, -4.5, 6, 9), body.darkened(0.45))
 	c.draw_colored_polygon(tank_turret, body.lightened(0.06))
@@ -2790,6 +2896,8 @@ func _draw_tank_on(c: CanvasItem, t: Dictionary, wreck: bool) -> void:
 	if not wreck:
 		var stripe: Color = skin["stripe"] if team == 0 else Color(0.9, 0.15, 0.1)
 		c.draw_line(Vector2(-18, -16), Vector2(-18, 16), stripe, 3.0)
+	if deco != "":
+		_draw_turret_deco(c, deco)
 	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if wreck:
 		return

@@ -444,18 +444,57 @@ func _shop_action(id: String) -> void:
 	rebuild()
 
 
-func _draw_skin_preview(c: Control, sk: Dictionary) -> void:
-	# Маленький танк сверху в выбранной раскраске.
+func _draw_skin_preview(c: Control, sk: Dictionary, hidden: bool) -> void:
+	# Маленький танк сверху в выбранной раскраске (секретный — силуэт со знаком вопроса).
 	var p := c.size / 2.0
 	var body: Color = sk["body"]
-	c.draw_rect(Rect2(p + Vector2(-52, -26), Vector2(104, 52)), Color(0.13, 0.13, 0.12))
+	if hidden:
+		body = Color(0.08, 0.08, 0.12)
+	c.draw_rect(Rect2(p + Vector2(-52, -26), Vector2(104, 52)), Color(0.13, 0.13, 0.12) if not hidden else Color(0.05, 0.05, 0.08))
 	c.draw_rect(Rect2(p + Vector2(-46, -16), Vector2(92, 32)), body)
+	if hidden:
+		c.draw_circle(p + Vector2(-4, 0), 17.0, Color(0.12, 0.12, 0.18))
+		c.draw_rect(Rect2(p + Vector2(8, -4), Vector2(56, 8)), Color(0.12, 0.12, 0.18))
+		c.draw_string(ThemeDB.fallback_font, p + Vector2(-16, 14), "?", HORIZONTAL_ALIGNMENT_CENTER, 24, 40, Color(1.0, 0.85, 0.3))
+		return
 	if sk.has("spots"):
 		for sp in [Vector2(-30, -6), Vector2(-10, 8), Vector2(14, -8), Vector2(30, 6)]:
 			c.draw_circle(p + sp, 6.0, sk["spots"])
-	c.draw_rect(Rect2(p + Vector2(8, -4), Vector2(56, 8)), body.darkened(0.3))
+	var deco: String = sk.get("deco", "")
+	if deco == "tree" or deco == "secret":
+		var lights := [Color(1.0, 0.2, 0.2), Color(1.0, 0.85, 0.2), Color(0.3, 0.7, 1.0), Color(0.3, 1.0, 0.4)]
+		for i in 10:
+			c.draw_circle(p + Vector2(-42 + i * 9.3, -14), 3.0, lights[i % 4])
+			c.draw_circle(p + Vector2(-42 + i * 9.3, 14), 3.0, lights[(i + 1) % 4])
+	elif deco == "santa":
+		c.draw_rect(Rect2(p + Vector2(-46, -16), Vector2(92, 5)), Color.WHITE)
+		c.draw_rect(Rect2(p + Vector2(-46, 11), Vector2(92, 5)), Color.WHITE)
+		c.draw_rect(Rect2(p + Vector2(10, -16), Vector2(6, 32)), Color(0.1, 0.08, 0.06))
+	elif deco == "snowman":
+		for i in 3:
+			c.draw_circle(p + Vector2(-30 + i * 14, 0), 3.0, Color(0.1, 0.1, 0.1))
+	var barrel: Color = sk["barrel"] if sk.has("barrel") else body.darkened(0.3)
+	c.draw_rect(Rect2(p + Vector2(8, -4), Vector2(56, 8)), barrel)
 	c.draw_circle(p + Vector2(-4, 0), 17.0, body.lightened(0.08))
 	c.draw_line(p + Vector2(-16, -13), p + Vector2(-16, 13), sk["stripe"], 4.0)
+	match deco:
+		"tree":
+			c.draw_colored_polygon(PackedVector2Array([p + Vector2(-16, 8), p + Vector2(8, 8), p + Vector2(-4, -16)]), Color(0.1, 0.5, 0.2))
+			c.draw_circle(p + Vector2(-4, -17), 4.0, Color(1.0, 0.85, 0.2))
+		"snowman":
+			c.draw_circle(p + Vector2(-4, 0), 11.0, Color(0.08, 0.08, 0.1))
+			c.draw_rect(Rect2(p + Vector2(-20, -3), Vector2(32, 5)), Color(0.85, 0.12, 0.12))
+		"santa":
+			c.draw_colored_polygon(PackedVector2Array([p + Vector2(-14, -4), p + Vector2(6, -4), p + Vector2(-18, -24)]), Color(0.8, 0.08, 0.1))
+			c.draw_circle(p + Vector2(-19, -25), 5.0, Color.WHITE)
+		"secret":
+			c.draw_circle(p + Vector2(-4, 0), 16.0, Color(1.0, 0.9, 0.4, 0.4))
+			var pts := PackedVector2Array()
+			for i in 10:
+				var a := -PI / 2.0 + i * PI / 5.0
+				var rr := 13.0 if i % 2 == 0 else 5.5
+				pts.append(p + Vector2(-4, 0) + Vector2(cos(a), sin(a)) * rr)
+			c.draw_colored_polygon(pts, Color(1.0, 0.85, 0.2))
 
 
 func _build_shop() -> void:
@@ -473,16 +512,30 @@ func _build_shop() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 24)
 		root.add_child(row)
+		var owned: bool = main.skin_owned(sk["id"])
+		var hidden: bool = sk.get("secret", false) and not owned
 		var prev := Control.new()
 		prev.custom_minimum_size = Vector2(150, 70)
-		prev.draw.connect(_draw_skin_preview.bind(prev, sk))
+		prev.draw.connect(_draw_skin_preview.bind(prev, sk, hidden))
 		row.add_child(prev)
 		var col := VBoxContainer.new()
-		col.custom_minimum_size = Vector2(560, 0)
+		col.add_theme_constant_override("separation", 0)
+		col.custom_minimum_size = Vector2(620, 0)
 		row.add_child(col)
-		col.add_child(_label(str(sk["name"]), 26, Color(1.0, 0.85, 0.35)))
-		var owned: bool = main.skin_owned(sk["id"])
-		col.add_child(_label("Куплено" if owned else "Цена: %d монет" % int(sk["price"]), 18, Color(1, 1, 1, 0.85)))
+		var title := "СЕКРЕТНЫЙ ТАНК ???" if hidden else str(sk["name"])
+		var title_col := Color(1.0, 0.55, 0.9) if sk.get("secret", false) else (Color(0.6, 1.0, 0.6) if sk.has("deco") else Color(1.0, 0.85, 0.35))
+		col.add_child(_label(title, 26, title_col))
+		var desc := ""
+		if hidden:
+			desc = "Новогодний секрет! Узнаешь, когда купишь. Даёт бонус всем танкам."
+		elif sk.has("desc"):
+			desc = str(sk["desc"])
+		if desc != "":
+			var dl := _label(desc, 15, Color(1, 1, 1, 0.75))
+			dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			dl.custom_minimum_size = Vector2(620, 0)
+			col.add_child(dl)
+		col.add_child(_label("Куплено" if owned else "Цена: %d монет" % int(sk["price"]), 17, Color(1.0, 0.85, 0.3)))
 		var b: Button
 		if cur["id"] == sk["id"]:
 			b = _button("ВЫБРАНО", Vector2(230, 64), 22)
