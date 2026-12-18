@@ -244,6 +244,11 @@ var joy_index := -1
 var aim_point := Vector2.ZERO
 var aim_t := 0.0
 var fire_pending := false
+# Вид от первого лица: "top" — сверху, "fp_tank" — из танка Саши, "fp_drone" — с камеры дрона.
+var view_mode := "top"
+var fp_yaw := 0.0  # куда смотрит камера (угол на карте)
+var fp_pitch := -0.12  # наклон камеры вверх/вниз
+var fp_aim := Vector2.ZERO  # точка земли в центре прицела
 
 
 func _ready() -> void:
@@ -573,6 +578,191 @@ func toggle_pause() -> void:
 	touches.clear()
 	joy = Vector2.ZERO
 	joy_index = -1
+
+
+func toggle_gfx() -> void:
+	save_data["gfx"] = "low" if save_data.get("gfx", "high") == "high" else "high"
+	write_save()
+	if view3d != null:
+		view3d.apply_quality()
+
+
+func pilot() -> bool:
+	# Игрок сам управляет: танком Саши или дроном (джойстик + кнопка огня).
+	return drive or view_mode == "fp_drone"
+
+
+func manual_drone() -> Dictionary:
+	for d in drones:
+		if d.get("manual", false):
+			return d
+	return {}
+
+
+func toggle_view() -> void:
+	# В танке: вид сверху ↔ вид из танка. С дроном: переключиться на следующий дрон.
+	if view_mode == "fp_drone":
+		toggle_drone_view()
+		return
+	if not drive:
+		return
+	if view_mode == "fp_tank":
+		view_mode = "top"
+		_say("Вид сверху")
+	else:
+		view_mode = "fp_tank"
+		fp_yaw = float(driven["tur"])
+		fp_pitch = -0.12
+		_say("Вид из танка: води пальцем по экрану — поворот башни")
+
+
+func toggle_drone_view() -> void:
+	# Кнопка ДРОН: берём управление следующим дроном; после последнего — обратно к командованию.
+	if winner != -1:
+		return
+	var ready: Array = []
+	for d in drones:
+		if d["state"] != "reload":
+			ready.append(d)
+	if drones.is_empty():
+		_say("Дронов нет — купи в магазине (вкладка ДРОНЫ)")
+		return
+	var cur := manual_drone()
+	var start := 0
+	if not cur.is_empty():
+		cur["manual"] = false
+		start = ready.find(cur) + 1
+	if start >= ready.size() or ready.is_empty():
+		view_mode = "top"
+		if not cur.is_empty():
+			cam.position = cur["pos"]
+		_say("Командование войсками")
+		return
+	if drive:
+		drive = false
+		driven = {}
+	joy = Vector2.ZERO
+	joy_index = -1
+	var d: Dictionary = ready[start]
+	d["manual"] = true
+	view_mode = "fp_drone"
+	fp_yaw = 0.0
+	fire_pending = false
+	_say("Ты управляешь: " + String(_drone_info(d["id"]).get("name", "дрон")))
+
+
+func exit_pilot() -> void:
+	if view_mode == "fp_drone":
+		var d := manual_drone()
+		if not d.is_empty():
+			d["manual"] = false
+			cam.position = d["pos"]
+		view_mode = "top"
+		joy = Vector2.ZERO
+		joy_index = -1
+		_say("Командование войсками")
+		return
+	toggle_drive()
+
+
+func drone_action_name(id: String) -> String:
+	match id:
+		"bomber":
+			return "БОМБА"
+		"santa":
+			return "ПОДАРОК"
+		"scout":
+			return "СКАН"
+		"medic":
+			return "ЛЕЧИТЬ"
+		"kamikaze":
+			return "ТАРАН"
+		"laser":
+			return "ЛАЗЕР"
+	return "ОГОНЬ"
+
+
+func drone_reload(id: String) -> float:
+	match id:
+		"bomber":
+			return 1.8
+		"santa":
+			return 10.0
+		"scout":
+			return 2.0
+		"medic":
+			return 3.0
+		"laser":
+			return 0.1
+	return 1.0
+
+
+func _manual_drone(d: Dictionary, dt: float) -> void:
+	# Дрон под управлением игрока: джойстик — полёт (вперёд — куда смотрит камера),
+	# палец по экрану — поворот, кнопка — действие в точку прицела.
+	var fwd := joy.rotated(fp_yaw + PI / 2.0)
+	var p: Vector2 = d["pos"]
+	p += fwd * 300.0 * dt
+	d["pos"] = p.clamp(Vector2(60, 60), WORLD - Vector2(60, 60))
+	d["laser"] = -1
+	var id := String(d["id"])
+	if id == "laser":
+		# Лазер бьёт сам — по врагу, который ближе всего к прицелу.
+		var best: Dictionary = {}
+		var bd := 260.0
+		for u in units:
+			if u["alive"] and int(u["team"]) == 1:
+				var dd := fp_aim.distance_to(u["pos"])
+				if dd < bd:
+					bd = dd
+					best = u
+		if not best.is_empty():
+			_damage(best, 34.0 * dt, "laser")
+			d["laser"] = int(best["id"])
+	if not fire_pending:
+		return
+	fire_pending = false
+	if float(d["cd"]) > 0.0 or id == "laser":
+		return
+	d["cd"] = drone_reload(id)
+	var aim := fp_aim.clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
+	match id:
+		"bomber":
+			bombs.append({"pos": aim, "t": 0.0})
+			drone_stats["bombs"] += 1
+			sfx("click", -6.0)
+		"santa":
+			_spawn_gift(aim)
+			drone_stats["gifts"] += 1
+		"scout":
+			var found := 0
+			for m in mines:
+				if m["alive"] and (m["pos"] as Vector2).distance_to(aim) < 220.0:
+					m["alive"] = false
+					_explode(m["pos"], 0, 80.0, 70.0, "mine")
+					drone_stats["mines"] += 1
+					found += 1
+			_say("Сканер: взорвано мин — %d" % found)
+		"medic":
+			var healed := 0.0
+			for u in units:
+				if u["alive"] and int(u["team"]) == 0 and aim.distance_to(u["pos"]) < 200.0:
+					var before := float(u["hp"])
+					u["hp"] = minf(float(u["max_hp"]), before + (60.0 if u["tank"] else 40.0))
+					healed += float(u["hp"]) - before
+			drone_stats["healed"] += healed
+			_say("Аптечки сброшены: +%d здоровья" % int(healed))
+		"kamikaze":
+			_explode(aim, 0, 350.0, 55.0, "rocket")
+			drone_stats["hits"] += 1
+			d["state"] = "reload"
+			d["cd"] = 14.0
+			d["manual"] = false
+			d["pos"] = d["home"]
+			view_mode = "top"
+			cam.position = aim
+			joy = Vector2.ZERO
+			_say("Таран! Дрон-камикадзе вернётся через 14 с")
 
 
 func toggle_speed() -> void:
@@ -974,6 +1164,7 @@ func _start_battle() -> void:
 	joy_index = -1
 	fire_pending = false
 	aim_t = 0.0
+	view_mode = "top"
 	touches.clear()
 	gifts.clear()
 	_reset_event()
@@ -1117,6 +1308,8 @@ func _start_battle() -> void:
 	cam.zoom = Vector2.ONE * 0.6
 	cam.position = Vector2(1000, 1000)
 	_say("Миссия %d: %s — %s. С Новым годом! За каждый 5-й танк врага — подарок" % [mission_idx + 1, cfg.get("name", ""), theme["name"]])
+	if view3d != null:
+		view3d.on_battle_start()
 
 
 func grad_reload() -> float:
@@ -1231,6 +1424,18 @@ func _battle_step(dt: float) -> void:
 
 
 func _after_battle_step(dt: float) -> void:
+	if test_args.has("view") and battle_time > 1.0 and not smoke_steps.has("view"):
+		# Для снимков: сразу включить вид от первого лица.
+		smoke_steps["view"] = true
+		if test_args["view"] == "fp_tank":
+			toggle_drive()
+			toggle_view()
+			fp_yaw = 0.15
+		else:
+			toggle_drone_view()
+			var md := manual_drone()
+			if not md.is_empty():
+				md["pos"] = Vector2(1500, 1000)
 	if test_args.has("follow"):
 		# Для снимков: камера над первым нашим танком (или дроном).
 		var focus: Array = drones if test_args["follow"] == "drone" else tanks
@@ -1266,6 +1471,7 @@ func _smoke_script() -> void:
 		[5.0, "drive"], [6.0, "fire"], [7.0, "tapfire"], [9.0, "undrive"],
 		[10.0, "attack"], [14.0, "return"], [16.0, "attack"], [30.0, "grad"],
 		[11.0, "gift"], [15.0, "gifttap"], [17.0, "giftkinds"], [3.0, "santa"], [24.0, "santacheck"], [6.0, "pause"], [28.0, "drones"],
+		[7.5, "fpon"], [8.0, "fpfire"], [8.7, "fpoff"], [18.0, "droneon"], [19.0, "dronefire"], [21.0, "dronenext"], [23.0, "droneoff"],
 	]
 	for p in plan:
 		var key := "%s_%s" % [p[0], p[1]]
@@ -1314,6 +1520,28 @@ func _smoke_script() -> void:
 				print("SMOKE: пауза и скорость ок, звуков готово ", audio.sounds.size(), ", нот в мелодии ", audio.song.size(), ", время боя ", snappedf(bt, 0.1))
 			"drones":
 				print("SMOKE: дроны в бою: ", drones.size(), ", статистика ", drone_stats)
+			"fpon":
+				toggle_view()
+				print("SMOKE: вид из танка: ", view_mode)
+			"fpfire":
+				fp_yaw += 0.3
+				sasha_fire()
+			"fpoff":
+				toggle_view()
+			"droneon":
+				toggle_drone_view()
+				joy = Vector2(0.2, -0.8)
+				print("SMOKE: вид с дрона: ", view_mode, " ", manual_drone().get("id", "-"))
+			"dronefire":
+				sasha_fire()
+			"dronenext":
+				toggle_drone_view()
+				sasha_fire()
+				print("SMOKE: следующий дрон: ", view_mode, " ", manual_drone().get("id", "-"))
+			"droneoff":
+				joy = Vector2.ZERO
+				exit_pilot()
+				print("SMOKE: дрон отпущен, вид ", view_mode, ", статистика ", drone_stats)
 			"santacheck":
 				print("SMOKE: Дед Мороз: полётов ", santa_flights, ", сброшено подарков ", santa_dropped, ", салютов в небе ", fireworks.size())
 			"giftkinds":
@@ -1384,8 +1612,14 @@ func toggle_drive() -> void:
 		driven = {}
 		joy = Vector2.ZERO
 		joy_index = -1
+		view_mode = "top"
 		_say("Командование войсками")
 		return
+	if view_mode == "fp_drone":
+		var md := manual_drone()
+		if not md.is_empty():
+			md["manual"] = false
+		view_mode = "top"
 	for t in tanks:
 		if t["alive"] and t["team"] == 0 and t["hero"] == "Саша":
 			drive = true
@@ -1400,11 +1634,15 @@ func toggle_drive() -> void:
 
 
 func sasha_fire() -> void:
-	if drive and not driven.is_empty():
+	if pilot():
 		fire_pending = true
 
 
 func get_hint() -> String:
+	if view_mode == "fp_tank":
+		return "Джойстик — ехать, палец по экрану — поворот башни, ОГОНЬ или нажатие — выстрел в прицел"
+	if view_mode == "fp_drone":
+		return "Джойстик — лететь, палец по экрану — поворот, кнопка — действие в точку прицела"
 	if drive:
 		return "Джойстик — ехать, ОГОНЬ — выстрел, нажми на врага — прицелиться и выстрелить"
 	match mode:
@@ -1428,6 +1666,10 @@ func get_view_rect() -> Rect2:
 
 func _tap_world(p: Vector2) -> void:
 	if _try_tap_gift(p):
+		return
+	if view_mode != "top":
+		# В виде от первого лица нажатие по экрану — выстрел/действие в центр прицела.
+		fire_pending = true
 		return
 	if drive:
 		aim_point = p
@@ -1498,7 +1740,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			joy_index = -1
 			joy = Vector2.ZERO
 			return
-		if st.pressed and drive and winner == -1:
+		if st.pressed and pilot() and winner == -1:
 			if joy_index == -1 and hud.joy_hit(st.position):
 				joy_index = st.index
 				_joy_update(st.position)
@@ -1531,7 +1773,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if touches.size() == 1:
 			if sd.position.distance_to(press_pos) > 14.0:
 				drag_moved = true
-			if drag_moved and not drive:
+			if drag_moved and view_mode != "top":
+				# Вид от первого лица: палец по экрану поворачивает камеру (и башню танка).
+				fp_yaw = wrapf(fp_yaw + sd.relative.x * 0.006, -PI, PI)
+				fp_pitch = clampf(fp_pitch - sd.relative.y * 0.004, -0.5, 0.15)
+			elif drag_moved and not drive:
 				if view3d != null:
 					# В 3D сдвигаем камеру ровно на столько, на сколько палец сдвинул точку земли.
 					var w0: Vector2 = view3d.screen_to_world(sd.position - sd.relative)
@@ -1872,11 +2118,12 @@ func _follow_path(t: Dictionary, dt: float) -> void:
 func _update_driven(t: Dictionary, dt: float) -> void:
 	# Танк Саши под управлением игрока.
 	var pos: Vector2 = t["pos"]
-	if joy.length() > 0.15:
-		var want := joy.angle()
+	var stick := joy.rotated(fp_yaw + PI / 2.0) if view_mode == "fp_tank" else joy
+	if stick.length() > 0.15:
+		var want := stick.angle()
 		t["ang"] = rotate_toward(float(t["ang"]), want, 2.4 * float(theme.get("turn_k", 1.0)) * dt)
 		if absf(angle_difference(float(t["ang"]), want)) < 0.9:
-			var speed := 65.0 * float(t["spd_k"]) * minf(1.0, joy.length()) * (0.4 if _in_swamp(pos) else 1.0)
+			var speed := 65.0 * float(t["spd_k"]) * minf(1.0, stick.length()) * (0.4 if _in_swamp(pos) else 1.0)
 			pos += Vector2.from_angle(float(t["ang"])) * speed * dt
 			t["trk"] = float(t["trk"]) + speed * dt
 	pos = pos.clamp(Vector2(40, 40), WORLD - Vector2(40, 40))
@@ -1887,7 +2134,16 @@ func _update_driven(t: Dictionary, dt: float) -> void:
 	t["hurt"] = maxf(0.0, float(t["hurt"]) - dt)
 	var has_aim := false
 	var aim := Vector2.ZERO
-	if aim_t > 0.0:
+	if view_mode == "fp_tank":
+		# Башня смотрит туда же, куда камера; дальность — до точки в прицеле.
+		var reach := clampf(pos.distance_to(fp_aim), 120.0, 750.0)
+		aim = pos + Vector2.from_angle(fp_yaw) * reach
+		has_aim = true
+		var near: Dictionary = _cached(t, "tgt", 450.0, false, dt)
+		if not near.is_empty() and not near["tank"] and float(t["mg_cd"]) <= 0.0:
+			t["mg_cd"] = 0.2
+			_spawn_shot(pos, near["pos"], 0, 7.0, 0.1, 900.0, "bullet")
+	elif aim_t > 0.0:
 		aim = aim_point
 		has_aim = true
 	else:
@@ -2107,6 +2363,8 @@ func _damage(u: Dictionary, dmg: float, kind: String) -> void:
 		driven = {}
 		joy = Vector2.ZERO
 		joy_index = -1
+		if view_mode == "fp_tank":
+			view_mode = "top"
 	if u["tank"]:
 		booms.append({"pos": u["pos"], "t": 0.0, "r": 90.0})
 		if int(u["team"]) == 1:
@@ -2225,6 +2483,9 @@ func _update_drones(dt: float) -> void:
 		d["t"] = float(d["t"]) + dt
 		d["cd"] = float(d["cd"]) - dt
 		d["scan"] = float(d["scan"]) - dt
+		if d.get("manual", false):
+			_manual_drone(d, dt)
+			continue
 		var hover := front + Vector2(140.0, sin(float(d["t"]) * 0.7 + float(d["home"].y)) * 160.0)
 		match String(d["id"]):
 			"scout":

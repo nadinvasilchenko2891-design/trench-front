@@ -55,6 +55,12 @@ jobs:
             echo "::error::Проверка не дошла до конца — игра не запустилась или упала"
             exit 1
           fi
+          for v in "SMOKE: вид из танка: fp_tank" "SMOKE: вид с дрона: fp_drone" "SMOKE: дрон отпущен, вид top"; do
+            if ! grep -q "$v" check.log; then
+              echo "::error::Не сработал вид от первого лица: $v"
+              exit 1
+            fi
+          done
           if grep -E "SCRIPT ERROR|Parse Error|Compile Error|Invalid call|Invalid access|Invalid get|Invalid set" check.log; then
             echo "::error::В коде игры есть ошибки — смотри лог выше"
             exit 1

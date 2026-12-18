@@ -8,6 +8,7 @@ const FIRE_R := 95.0
 
 var main  # ссылка на главный скрипт боя (main.gd)
 var buttons: Dictionary = {}
+var view_btn: Button
 var bar: HBoxContainer
 var cmd_btn: Button
 var end_box: HBoxContainer
@@ -38,10 +39,14 @@ func _ready() -> void:
 	_add_button("bazooka", "БАЗУКА", Callable(main, "set_mode").bind("bazooka"))
 	_add_button("grad", "РАКЕТЫ", Callable(main, "set_mode").bind("grad"))
 	_add_button("drive", "САША", Callable(main, "toggle_drive"))
+	_add_button("drone", "ДРОН", Callable(main, "toggle_drone_view"))
 
 	cmd_btn = _make_button("КОМАНДИР")
-	cmd_btn.pressed.connect(Callable(main, "toggle_drive"))
+	cmd_btn.pressed.connect(Callable(main, "exit_pilot"))
 	add_child(cmd_btn)
+	view_btn = _make_button("ВИД")
+	view_btn.pressed.connect(Callable(main, "toggle_view"))
+	add_child(view_btn)
 
 	# Пауза: кнопка сверху справа и меню паузы.
 	pause_btn = _make_button("II")
@@ -52,7 +57,7 @@ func _ready() -> void:
 	pause_box.add_theme_constant_override("separation", 12)
 	add_child(pause_box)
 	for item in [["resume", "ПРОДОЛЖИТЬ", "toggle_pause"], ["speed", "", "toggle_speed"], ["sound", "", "toggle_sound"],
-			["music", "", "toggle_music"], ["menu", "В МЕНЮ", "go_menu"]]:
+			["music", "", "toggle_music"], ["gfx", "", "toggle_gfx"], ["menu", "В МЕНЮ", "go_menu"]]:
 		var pb := _make_button(item[1])
 		pb.custom_minimum_size = Vector2(380, 74)
 		pb.pressed.connect(Callable(main, item[2]))
@@ -110,10 +115,15 @@ func _process(_delta: float) -> void:
 		mm_timer = 0.1
 		mm_units.queue_redraw()
 	var fighting: bool = main.winner == -1
-	var driving: bool = main.drive
+	var driving: bool = main.pilot()
 	var is_paused: bool = main.paused
 	bar.visible = fighting and not driving and not is_paused
 	cmd_btn.visible = fighting and driving and not is_paused
+	view_btn.visible = cmd_btn.visible
+	if main.view_mode == "fp_drone":
+		view_btn.text = "ДРУГОЙ ДРОН"
+	else:
+		view_btn.text = "ВИД СВЕРХУ" if main.view_mode == "fp_tank" else "ВИД ИЗ ТАНКА"
 	pause_btn.visible = fighting and not is_paused
 	pause_btn.size = pause_btn.get_combined_minimum_size()
 	pause_btn.position = Vector2(size.x - pause_btn.size.x - 8.0, 4.0)
@@ -122,6 +132,7 @@ func _process(_delta: float) -> void:
 		pause_buttons["speed"].text = "СКОРОСТЬ БОЯ: ×%d" % main.game_speed
 		pause_buttons["sound"].text = "ЗВУК: " + ("ВКЛ" if main.save_data.get("sound", true) else "ВЫКЛ")
 		pause_buttons["music"].text = "МУЗЫКА: " + ("ВКЛ" if main.save_data.get("music", true) else "ВЫКЛ")
+		pause_buttons["gfx"].text = "ГРАФИКА: " + ("ВЫСОКАЯ (тени)" if main.save_data.get("gfx", "high") == "high" else "БЫСТРАЯ")
 		pause_box.size = pause_box.get_combined_minimum_size()
 		pause_box.position = (size - pause_box.size) / 2.0 + Vector2(0, 30)
 	end_box.visible = not fighting
@@ -129,6 +140,8 @@ func _process(_delta: float) -> void:
 	bar.position = Vector2(12, size.y - bar.size.y - 12)
 	cmd_btn.size = cmd_btn.get_combined_minimum_size()
 	cmd_btn.position = Vector2(12, 110)
+	view_btn.size = view_btn.get_combined_minimum_size()
+	view_btn.position = Vector2(12, 206)
 	end_box.size = end_box.get_combined_minimum_size()
 	end_box.position = Vector2((size.x - end_box.size.x) / 2.0, size.y / 2.0 + 90.0)
 	var cd := float(main.grad_cd[0])
@@ -142,6 +155,7 @@ func _process(_delta: float) -> void:
 func is_over_ui(pos: Vector2) -> bool:
 	var all: Array = buttons.values()
 	all.append(cmd_btn)
+	all.append(view_btn)
 	all.append(pause_btn)
 	for pb in pause_buttons.values():
 		all.append(pb)
@@ -208,17 +222,19 @@ func _draw() -> void:
 		var hint: String = main.get_hint()
 		draw_rect(Rect2(0, 64, size.x, 34), Color(0, 0, 0, 0.3))
 		draw_string(font, Vector2(0, 88), hint, HORIZONTAL_ALIGNMENT_CENTER, size.x, 18, Color(1, 1, 1, 0.9))
-		if not main.drive:
+		if not main.pilot():
 			draw_string(font, Vector2(20, 130), "Монеты в бою: +%d" % main.battle_coins, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.85, 0.3))
-		if not main.drive:
+		if not main.pilot():
 			var left: int = main.gift_every - main.tanks_killed % main.gift_every
 			draw_string(font, Vector2(20, 190), "До подарка: %d танк(ов)" % left, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.6, 1.0, 0.6))
 		if main.rage_t > 0.0:
-			draw_string(font, Vector2(20, 225 if not main.drive else 220), "ЯРОСТЬ ×1.5: %d с" % ceili(main.rage_t), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0, 0.35, 0.2))
+			draw_string(font, Vector2(20, 225 if not main.pilot() else 300), "ЯРОСТЬ ×1.5: %d с" % ceili(main.rage_t), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0, 0.35, 0.2))
 		if main.message_t > 0.0:
 			var a := clampf(float(main.message_t), 0.0, 1.0)
 			draw_string(font, Vector2(0, 170), main.message, HORIZONTAL_ALIGNMENT_CENTER, size.x, 32, Color(1, 0.9, 0.4, a))
-		if main.drive:
+		if main.view_mode != "top":
+			_draw_crosshair(font)
+		if main.pilot():
 			_draw_drive_controls(font)
 
 	draw_rect(minimap_rect().grow(3.0), Color(0, 0, 0, 0.6))
@@ -241,11 +257,17 @@ func _draw_drive_controls(font: Font) -> void:
 	# Кнопка огня с индикатором перезарядки.
 	var f := fire_center()
 	var ready_k := 1.0
-	if not main.driven.is_empty():
+	var fire_text := "ОГОНЬ"
+	if main.view_mode == "fp_drone":
+		var d: Dictionary = main.manual_drone()
+		if not d.is_empty():
+			fire_text = main.drone_action_name(d["id"])
+			ready_k = clampf(1.0 - float(d["cd"]) / float(main.drone_reload(d["id"])), 0.0, 1.0)
+	elif not main.driven.is_empty():
 		ready_k = clampf(1.0 - float(main.driven["cd"]) / 1.6, 0.0, 1.0)
 	draw_circle(f, FIRE_R, Color(0.75, 0.15, 0.1, 0.55 + 0.3 * ready_k))
 	draw_arc(f, FIRE_R, -PI / 2.0, -PI / 2.0 + TAU * ready_k, 48, Color(1, 0.9, 0.4), 5.0)
-	draw_string(font, f + Vector2(-FIRE_R, 10), "ОГОНЬ", HORIZONTAL_ALIGNMENT_CENTER, FIRE_R * 2.0, 28, Color.WHITE)
+	draw_string(font, f + Vector2(-FIRE_R, 10), fire_text, HORIZONTAL_ALIGNMENT_CENTER, FIRE_R * 2.0, 26, Color.WHITE)
 
 
 func _draw_mm_bg() -> void:
@@ -283,3 +305,37 @@ func _draw_mm_units() -> void:
 	var view: Rect2 = main.get_view_rect()
 	var vr := Rect2(view.position * k, view.size * k).intersection(r)
 	mm_units.draw_rect(vr, Color.WHITE, false, 1.5)
+
+
+func _draw_crosshair(font: Font) -> void:
+	# Прицел в центре экрана для вида от первого лица.
+	var c := size / 2.0
+	var col := Color(1.0, 0.95, 0.5, 0.9)
+	var sh := Color(0, 0, 0, 0.5)
+	for k in 2:
+		var cc := col if k == 1 else sh
+		var o := Vector2.ZERO if k == 1 else Vector2(2, 2)
+		draw_arc(c + o, 26.0, 0.0, TAU, 40, cc, 2.5)
+		draw_line(c + o + Vector2(-48, 0), c + o + Vector2(-14, 0), cc, 2.5)
+		draw_line(c + o + Vector2(14, 0), c + o + Vector2(48, 0), cc, 2.5)
+		draw_line(c + o + Vector2(0, -48), c + o + Vector2(0, -14), cc, 2.5)
+		draw_line(c + o + Vector2(0, 14), c + o + Vector2(0, 48), cc, 2.5)
+	draw_circle(c, 3.0, col)
+	var label := ""
+	if main.view_mode == "fp_tank":
+		label = "САША — ВИД ИЗ ТАНКА"
+		var t: Dictionary = main.driven
+		if not t.is_empty():
+			label += "   броня %d%%" % int(100.0 * float(t["hp"]) / float(t["max_hp"]))
+	else:
+		var d: Dictionary = main.manual_drone()
+		if not d.is_empty():
+			label = "КАМЕРА ДРОНА: " + String(main._drone_info(d["id"]).get("name", "")).to_upper()
+	var dist := 0.0
+	if main.view_mode == "fp_tank" and not main.driven.is_empty():
+		dist = (main.driven["pos"] as Vector2).distance_to(main.fp_aim) * 0.1
+	elif not main.manual_drone().is_empty():
+		dist = (main.manual_drone()["pos"] as Vector2).distance_to(main.fp_aim) * 0.1
+	draw_string(font, c + Vector2(60, -30), "%d м" % int(dist), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, col)
+	draw_rect(Rect2(size.x / 2.0 - 260.0, 104.0, 520.0, 36.0), Color(0, 0, 0, 0.4))
+	draw_string(font, Vector2(size.x / 2.0 - 260.0, 130.0), label, HORIZONTAL_ALIGNMENT_CENTER, 520.0, 22, Color(0.7, 1.0, 0.75))

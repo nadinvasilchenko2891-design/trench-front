@@ -10,6 +10,8 @@ const TEX_SCALE := 4.0  # 1 пиксель картинки земли = 4 пи�
 const PITCH := deg_to_rad(52.0)  # наклон камеры
 const US := 1.45  # бойцы рисуются крупнее, чтобы их было хорошо видно с телефона
 const TS := 1.2  # и танки тоже
+const DRONE_H := 14.0  # высота полёта дронов, м
+const Models := preload("res://scripts/models3d.gd")
 
 var main
 var cam3: Camera3D
@@ -40,31 +42,56 @@ var overlay: Control
 var overlay_layer: CanvasLayer
 var garland_t := 0.0
 var sh_n := 0  # сколько теней уже поставлено в этом кадре
+var sky_mat: ProceduralSkyMaterial
+var vc_mat: StandardMaterial3D  # материал «цвет из вершин» для составных моделей
+var mm_nodes: Dictionary = {}
+var blob_shadows := false  # простые тени-кружки вместо настоящих (низкая графика)
+var weather_amount := 350
+var soldier_mm: Dictionary = {}  # «команда_оружие» → MultiMesh верхней части бойца
+var soldier_slot: Array = []  # для каждого бойца: [ключ, номер копии, команда, номер ноги]
+var walk_prev: Array = []
+var walk_phase: Array = []
+var boom_pool: Array = []  # клубы дыма от взрывов
+var boom_i := 0
 
 
 func _ready() -> void:
 	cam3 = Camera3D.new()
 	cam3.fov = 50.0
-	cam3.far = 1200.0
-	cam3.near = 0.5
+	cam3.far = 1500.0
+	cam3.near = 0.3
 	add_child(cam3)
 	cam3.make_current()
+	# Небо с градиентом, мягкий свет от неба, дымка вдали, кинематографичная цветокоррекция.
 	env = Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.85, 0.9, 1.0)
-	env.ambient_light_energy = 0.55
+	sky_mat = ProceduralSkyMaterial.new()
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.5
+	env.ambient_light_sky_contribution = 0.5
+	env.ambient_light_color = Color(0.75, 0.8, 0.9)
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.tonemap_exposure = 1.0
+	env.fog_enabled = true
+	env.fog_density = 0.0025
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 	sun = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-55.0, -35.0, 0.0)
-	sun.light_energy = 1.0
-	sun.shadow_enabled = false
+	sun.rotation_degrees = Vector3(-48.0, -35.0, 0.0)
+	sun.light_energy = 1.1
+	sun.light_color = Color(1.0, 0.97, 0.9)
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 220.0
+	sun.shadow_blur = 1.5
 	add_child(sun)
 	_make_ground()
 	_make_multimeshes()
 	_make_static_nodes()
+	_make_border()
 	# Полоски здоровья и имена героев рисуются поверх 3D обычной 2D-графикой.
 	var layer := CanvasLayer.new()
 	layer.layer = 0
@@ -74,6 +101,7 @@ func _ready() -> void:
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.draw.connect(_draw_overlay)
 	layer.add_child(overlay)
+	apply_quality()
 
 
 # ================================================================ материалы и меши
@@ -82,10 +110,12 @@ func _mat(col: Color, unshaded: bool = false, vertex: bool = false, alpha: bool 
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = 0.85
+	m.metallic_specular = 0.25
 	if unshaded:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	if vertex:
 		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true  # цвета заданы «как на экране», а не в линейном виде
 	if alpha:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	if emission > 0.0:
@@ -134,37 +164,32 @@ func _new_mm(name: String, mesh: Mesh, count: int) -> MultiMesh:
 	inst.multimesh = m
 	add_child(inst)
 	mm[name] = m
+	mm_nodes[name] = inst
 	return m
 
 
 func _make_multimeshes() -> void:
-	var vc := _mat(Color.WHITE, false, true)
+	vc_mat = _mat(Color.WHITE, false, true)
+	var vc := vc_mat
 	var vc_unshaded := _mat(Color.WHITE, true, true)
 	var vc_glow := _mat(Color.WHITE, true, true, true)
-	# Бойцы.
-	var body := CapsuleMesh.new()
-	body.radius = 0.5
-	body.height = 1.7
-	body.radial_segments = 8
-	body.rings = 2
-	body.material = vc
-	_new_mm("body", body, 120)
-	_new_mm("head", _sphere(0.4, vc, 8), 120)
-	_new_mm("gun", _box(Vector3(1.2, 0.16, 0.16), vc), 120)
-	_new_mm("dead", _box(Vector3(1.7, 0.45, 0.7), vc), 120)
-	# Танки: корпус, гусеницы, башня, ствол — у всех танков общие.
-	_new_mm("hull", _box(Vector3(7.0, 1.4, 3.4), vc), 30)
-	_new_mm("track", _box(Vector3(7.8, 1.0, 1.0), vc), 60)
-	_new_mm("turret", _cyl(1.4, 1.7, 1.0, vc, 12), 30)
-	_new_mm("barrel", _box(Vector3(5.6, 0.38, 0.38), vc), 30)
-	_new_mm("stripe", _box(Vector3(0.4, 0.2, 2.4), vc_unshaded), 30)
+	# Танки: составные модели (корпус, ходовая, башня, ствол) — общие для всех танков.
+	_new_mm("hull", Models.tank_hull(), 30)
+	_new_mm("gear", Models.tank_running_gear(), 30)
+	_new_mm("turret", Models.tank_turret(), 30)
+	_new_mm("barrel", Models.tank_barrel(), 30)
+	for n in ["hull", "gear", "turret", "barrel"]:
+		(mm_nodes[n] as MultiMeshInstance3D).material_override = vc
+	_new_mm("stripe", _box(Vector3(0.4, 0.2, 2.0), vc_unshaded), 30)
 	# Снаряды и эффекты.
-	_new_mm("bullet", _box(Vector3(1.0, 0.12, 0.12), _mat(Color(1.0, 0.9, 0.4), true)), 400)
-	_new_mm("shell", _sphere(0.35, _mat(Color(0.15, 0.15, 0.15)), 6), 80)
+	_new_mm("bullet", _box(Vector3(1.0, 0.1, 0.1), _mat(Color(1.0, 0.9, 0.4), true)), 400)
+	_new_mm("shell", _sphere(0.3, _mat(Color(0.15, 0.15, 0.15)), 6), 80)
 	_new_mm("rocket", _box(Vector3(1.4, 0.3, 0.3), _mat(Color(1.0, 0.55, 0.15), true)), 80)
 	_new_mm("boom", _sphere(1.0, vc_glow, 10), 120)
 	_new_mm("fw", _sphere(0.6, vc_glow, 6), 400)
-	_new_mm("bomb", _sphere(0.5, _mat(Color(0.1, 0.1, 0.1)), 6), 20)
+	_new_mm("bomb", _cyl(0.35, 0.35, 1.1, _mat(Color(0.15, 0.17, 0.13)), 8), 20)
+	for n in ["bullet", "boom", "fw"]:
+		(mm_nodes[n] as MultiMeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Подарки.
 	_new_mm("gift", _box(Vector3(2.2, 2.0, 2.2), vc), 40)
 	_new_mm("ribbon", _box(Vector3(2.3, 2.05, 0.5), _mat(Color(1.0, 0.85, 0.2))), 80)
@@ -180,8 +205,15 @@ func _make_multimeshes() -> void:
 	_new_mm("hat", _cyl(0.7, 0.7, 1.0, _mat(Color(0.08, 0.08, 0.1)), 8), 20)
 	_new_mm("sandbag", _box(Vector3(1.5, 0.9, 1.0), _mat(Color(0.75, 0.70, 0.58))), 500)
 	_new_mm("garland", _sphere(0.4, vc_unshaded, 6), 300)
-	# Мягкие тени под бойцами и танками (тёмные полупрозрачные круги на земле).
+	# Лёд: гладкие блестящие диски поверх земли.
+	var ice := _mat(Color.WHITE, false, true)
+	ice.roughness = 0.12
+	ice.metallic_specular = 1.0
+	_new_mm("lake", _cyl(1.0, 1.0, 0.04, ice, 28), 160)
+	(mm_nodes["lake"] as MultiMeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Мягкие тени-кружки (только для низкой графики).
 	_new_mm("shadow", _cyl(1.0, 1.0, 0.02, _mat(Color(0.1, 0.12, 0.2, 0.28), true, false, true), 12), 200)
+	(mm_nodes["shadow"] as MultiMeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _make_static_nodes() -> void:
@@ -217,6 +249,7 @@ func _make_static_nodes() -> void:
 	weather.mesh = _box(Vector3(0.35, 0.35, 0.35), _mat(Color.WHITE, true))
 	weather.direction = Vector3(0, -1, 0)
 	weather.spread = 10.0
+	weather.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(weather)
 	# Дым подбитых танков.
 	for i in 24:
@@ -233,8 +266,39 @@ func _make_static_nodes() -> void:
 		sm.initial_velocity_max = 4.0
 		sm.scale_amount_min = 0.8
 		sm.scale_amount_max = 2.2
+		sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(sm)
 		smoke_pool.append(sm)
+	# Клубы дыма и снежной пыли от взрывов.
+	var puff := _sphere(1.0, _mat(Color(0.42, 0.4, 0.38, 0.6), false, true, true), 7)
+	for i in 10:
+		var em := CPUParticles3D.new()
+		em.emitting = false
+		em.one_shot = true
+		em.explosiveness = 0.9
+		em.amount = 16
+		em.lifetime = 2.4
+		em.local_coords = false
+		em.mesh = puff
+		em.direction = Vector3(0, 1, 0)
+		em.spread = 70.0
+		em.gravity = Vector3(0.5, 1.0, 0)
+		em.initial_velocity_min = 3.0
+		em.initial_velocity_max = 8.0
+		em.damping_min = 3.0
+		em.damping_max = 5.0
+		var curve := Curve.new()
+		curve.add_point(Vector2(0, 0.4))
+		curve.add_point(Vector2(0.3, 1.0))
+		curve.add_point(Vector2(1, 1.3))
+		em.scale_amount_curve = curve
+		var grad := Gradient.new()
+		grad.set_color(0, Color(1, 1, 1, 0.9))
+		grad.set_color(1, Color(1, 1, 1, 0.0))
+		em.color_ramp = grad
+		em.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(em)
+		boom_pool.append(em)
 
 
 func _make_santa() -> void:
@@ -296,6 +360,7 @@ func _make_ground() -> void:
 	plane.size = W * S
 	ground_mat = StandardMaterial3D.new()
 	ground_mat.roughness = 1.0
+	ground_mat.albedo_color = Color(0.74, 0.77, 0.83)
 	plane.material = ground_mat
 	var gi := MeshInstance3D.new()
 	gi.mesh = plane
@@ -357,48 +422,67 @@ func rebuild_terrain() -> void:
 
 
 func _setup_weather(th: Dictionary) -> void:
+	# Небо, свет и осадки под погоду миссии.
 	var w: String = th["weather"]
-	env.fog_enabled = false
+	var top := Color(0.32, 0.52, 0.82)
+	var hor := Color(0.78, 0.84, 0.92)
+	var fog_c := Color(0.82, 0.86, 0.92)
+	var fog_d := 0.0022
 	match w:
 		"snow":
-			env.background_color = Color(0.70, 0.78, 0.88)
-			env.ambient_light_energy = 0.6
+			top = Color(0.42, 0.55, 0.75)
+			hor = Color(0.82, 0.86, 0.92)
+			env.ambient_light_energy = 0.45
 			sun.light_energy = 1.0
-			weather.amount = 350
+			weather_amount = 350
 			weather.lifetime = 6.0
 			weather.gravity = Vector3(0.5, -4.0, 0)
 			weather.initial_velocity_min = 2.0
 			weather.initial_velocity_max = 4.0
 		"blizzard":
-			env.background_color = Color(0.84, 0.87, 0.92)
-			env.ambient_light_energy = 0.75
-			sun.light_energy = 0.6
-			env.fog_enabled = true
-			env.fog_light_color = Color(0.88, 0.9, 0.95)
-			env.fog_density = 0.006
-			weather.amount = 900
+			top = Color(0.62, 0.66, 0.74)
+			hor = Color(0.88, 0.9, 0.94)
+			fog_c = Color(0.88, 0.9, 0.95)
+			fog_d = 0.009
+			env.ambient_light_energy = 0.65
+			sun.light_energy = 0.45
+			weather_amount = 900
 			weather.lifetime = 3.0
 			weather.gravity = Vector3(22.0, -10.0, 4.0)
 			weather.initial_velocity_min = 8.0
 			weather.initial_velocity_max = 14.0
 		"ice":
-			env.background_color = Color(0.62, 0.75, 0.90)
-			env.ambient_light_energy = 0.55
-			sun.light_energy = 1.2
-			weather.amount = 250
+			top = Color(0.22, 0.45, 0.85)
+			hor = Color(0.75, 0.85, 0.96)
+			fog_c = Color(0.78, 0.86, 0.96)
+			env.ambient_light_energy = 0.45
+			sun.light_energy = 1.05
+			weather_amount = 250
 			weather.lifetime = 7.0
 			weather.gravity = Vector3(0.3, -3.0, 0)
 			weather.initial_velocity_min = 1.0
 			weather.initial_velocity_max = 2.0
 		"hail":
-			env.background_color = Color(0.45, 0.50, 0.58)
+			top = Color(0.28, 0.31, 0.38)
+			hor = Color(0.58, 0.62, 0.68)
+			fog_c = Color(0.55, 0.58, 0.64)
+			fog_d = 0.004
 			env.ambient_light_energy = 0.45
-			sun.light_energy = 0.7
-			weather.amount = 600
+			sun.light_energy = 0.5
+			weather_amount = 600
 			weather.lifetime = 1.6
 			weather.gravity = Vector3(2.0, -40.0, 0)
 			weather.initial_velocity_min = 20.0
 			weather.initial_velocity_max = 30.0
+	sky_mat.sky_top_color = top
+	sky_mat.sky_horizon_color = hor
+	sky_mat.ground_horizon_color = hor
+	sky_mat.ground_bottom_color = hor.darkened(0.2)
+	sky_mat.sun_angle_max = 20.0
+	env.fog_light_color = fog_c
+	env.fog_density = fog_d
+	env.fog_sky_affect = 0.0
+	apply_quality()
 	weather.emitting = true
 	weather.restart()
 
@@ -526,35 +610,38 @@ func _build_drones() -> void:
 			(old_sh as Node).queue_free()
 		(n as Node).queue_free()
 	drone_nodes.clear()
+	var prop := Models.propeller()
+	var blur := _mat(Color(0.75, 0.8, 0.88, 0.3), true, false, true)
 	for d in main.drones:
 		var info: Dictionary = main._drone_info(d["id"])
 		var col: Color = info.get("color", Color.GRAY)
 		var root := Node3D.new()
 		add_child(root)
 		var body := MeshInstance3D.new()
-		body.mesh = _box(Vector3(1.6, 0.5, 1.6), _mat(col))
+		body.mesh = Models.drone_body(col, String(d["id"]))
+		body.material_override = vc_mat
 		root.add_child(body)
-		var light := MeshInstance3D.new()
-		light.mesh = _sphere(0.3, _mat(col.lightened(0.3), true), 6)
-		light.position = Vector3(0.9, 0, 0)
-		root.add_child(light)
 		var rotors: Array = []
 		for k in 4:
 			var a := PI / 4.0 + k * PI / 2.0
-			var arm := MeshInstance3D.new()
-			arm.mesh = _box(Vector3(2.6, 0.15, 0.25), _mat(Color(0.15, 0.15, 0.15)))
-			arm.rotation.y = a
-			root.add_child(arm)
-			var rot := MeshInstance3D.new()
-			rot.mesh = _cyl(1.0, 1.0, 0.05, _mat(Color(0.8, 0.85, 0.9, 0.45), true, false, true), 10)
-			rot.position = Vector3(cos(a) * 1.3, 0.25, -sin(a) * 1.3)
+			var rot := Node3D.new()
+			rot.position = Vector3(cos(a) * 0.78, 0.24, sin(a) * 0.78)
 			root.add_child(rot)
+			var blades := MeshInstance3D.new()
+			blades.mesh = prop
+			blades.material_override = vc_mat
+			rot.add_child(blades)
+			var disc := MeshInstance3D.new()
+			disc.mesh = _cyl(0.33, 0.33, 0.01, blur, 16)
+			disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rot.add_child(disc)
 			rotors.append(rot)
 		root.set_meta("rotors", rotors)
-		root.scale = Vector3.ONE * 2.2
+		root.scale = Vector3.ONE * 2.4
 		var sh := MeshInstance3D.new()
 		sh.mesh = _cyl(1.0, 1.0, 0.02, _mat(Color(0.1, 0.12, 0.2, 0.3), true, false, true), 12)
-		sh.scale = Vector3(3.2, 1.0, 3.2)
+		sh.scale = Vector3(3.0, 1.0, 3.0)
+		sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(sh)
 		root.set_meta("shadow", sh)
 		drone_nodes.append(root)
@@ -563,12 +650,32 @@ func _build_drones() -> void:
 # ================================================================ камера и экран
 
 func update_camera() -> void:
-	var target2: Vector2 = main.cam.position
-	var z := float(main.cam.zoom.x)
-	var dist := 80.0 / z
-	var target := Vector3(target2.x * S, 0.0, target2.y * S)
-	cam3.position = target + Vector3(0.0, sin(PITCH) * dist, cos(PITCH) * dist)
-	cam3.look_at(target, Vector3.UP)
+	var mode: String = main.view_mode
+	if mode == "fp_tank" and not main.driven.is_empty():
+		# Вид от первого лица: из командирской башенки танка, смотрим туда же, куда пушка.
+		var t: Dictionary = main.driven
+		var yaw := float(main.fp_yaw)
+		var fwd := Vector3(cos(yaw), 0, sin(yaw))
+		cam3.fov = 68.0
+		cam3.position = _flat(t["pos"], 4.0 * TS) - fwd * 1.6
+		cam3.rotation = Vector3(float(main.fp_pitch), -(yaw + PI / 2.0), 0)
+	elif mode == "fp_drone" and main.manual_drone() != {}:
+		# Вид с камеры дрона: сверху вперёд-вниз.
+		var d: Dictionary = main.manual_drone()
+		var yaw2 := float(main.fp_yaw)
+		cam3.fov = 72.0
+		cam3.position = _flat(d["pos"], DRONE_H) - Vector3(cos(yaw2), 0, sin(yaw2)) * 1.5
+		cam3.rotation = Vector3(-0.62, -(yaw2 + PI / 2.0), 0)
+	else:
+		cam3.fov = 50.0
+		var target2: Vector2 = main.cam.position
+		var z := float(main.cam.zoom.x)
+		var dist := 80.0 / z
+		var target := Vector3(target2.x * S, 0.0, target2.y * S)
+		cam3.position = target + Vector3(0.0, sin(PITCH) * dist, cos(PITCH) * dist)
+		cam3.look_at(target, Vector3.UP)
+	if mode != "top":
+		main.fp_aim = screen_to_world(get_viewport().get_visible_rect().size / 2.0)
 
 
 func screen_to_world(p: Vector2) -> Vector2:
@@ -598,8 +705,11 @@ func _process(delta: float) -> void:
 	update_camera()
 	var t: float = main.t_total
 	weather.position = cam3.position - Vector3(0, cam3.position.y, 0) + Vector3(0, 70.0, -40.0)
-	_update_soldiers()
+	if soldier_slot.size() != main.soldiers.size():
+		on_battle_start()
+	_update_soldiers(delta)
 	_update_tanks(t)
+	_boom_fx()
 	_update_shots()
 	_update_effects(t)
 	_update_gifts(t)
@@ -619,105 +729,100 @@ func _flat(p: Vector2, y: float) -> Vector3:
 	return Vector3(p.x * S, y, p.y * S)
 
 
-func _update_soldiers() -> void:
-	var body: MultiMesh = mm["body"]
-	var head: MultiMesh = mm["head"]
-	var gun: MultiMesh = mm["gun"]
-	var dead: MultiMesh = mm["dead"]
+func _update_soldiers(delta: float) -> void:
+	var leg_mm := [_soldier_mm("leg_0"), _soldier_mm("leg_1")]
 	var shadow: MultiMesh = mm["shadow"]
-	var n := 0
-	var nd := 0
 	sh_n = 0
-	for s in main.soldiers:
+	var scale := Basis.from_scale(Vector3.ONE * US)
+	for i in mini(main.soldiers.size(), soldier_slot.size()):
+		var s: Dictionary = main.soldiers[i]
+		var slot: Array = soldier_slot[i]
+		var upper: MultiMesh = soldier_mm[slot[0]]
+		var li := int(slot[3])
+		var lm: MultiMesh = leg_mm[int(slot[2])]
 		var p: Vector2 = s["pos"]
 		var a := float(s["ang"])
-		var basis := Basis(Vector3.UP, -a) * Basis.from_scale(Vector3.ONE * US)
+		var o: Vector3
+		var b: Basis
+		var swing := 0.0
 		if not s["alive"]:
-			if nd < dead.instance_count:
-				dead.set_instance_transform(nd, Transform3D(Basis(Vector3.UP, -a + 1.3) * Basis.from_scale(Vector3.ONE * US), _flat(p, 0.3)))
-				dead.set_instance_color(nd, Color(0.25, 0.23, 0.17))
-				nd += 1
-			continue
-		if n >= body.instance_count:
-			continue
-		var team := int(s["team"])
-		var in_trench: bool = s["state"] == "trench"
-		var y0 := -0.8 if in_trench else 0.0  # в окопе боец стоит ниже
-		var kind: String = s["kind"]
-		var col := Color(0.36, 0.42, 0.25) if team == 0 else Color(0.38, 0.38, 0.34)
-		if s["hero"] != "":
-			col = col.lightened(0.15)
-		body.set_instance_transform(n, Transform3D(basis, _flat(p, 0.85 * US + y0)))
-		if not in_trench and sh_n < shadow.instance_count:
-			shadow.set_instance_transform(sh_n, Transform3D(Basis.from_scale(Vector3(0.9 * US, 1, 0.9 * US)), _flat(p + Vector2(4, 4), 0.03)))
-			sh_n += 1
-		body.set_instance_color(n, col)
-		var hcol := Color(0.85, 0.1, 0.12) if team == 0 else Color(0.25, 0.28, 0.2)
-		if kind == "medic":
-			hcol = Color.WHITE
-		head.set_instance_transform(n, Transform3D(basis, _flat(p, 1.95 * US + y0)))
-		head.set_instance_color(n, hcol)
-		var gl := 1.8 if kind == "sniper" else (1.4 if kind == "bazooka" or kind == "mg" else 1.0)
-		var gw := 2.0 if kind == "bazooka" else 1.0
-		var fwd := Vector3(cos(a), 0, sin(a))
-		gun.set_instance_transform(n, Transform3D(basis * Basis.from_scale(Vector3(gl, gw, gw)), _flat(p, 1.25 * US + y0) + fwd * 0.7 * US))
-		gun.set_instance_color(n, Color(0.25, 0.32, 0.18) if kind == "bazooka" else Color(0.1, 0.1, 0.1))
-		n += 1
-	body.visible_instance_count = n
-	head.visible_instance_count = n
-	gun.visible_instance_count = n
-	dead.visible_instance_count = nd
+			# Лежит на снегу.
+			b = Basis(Vector3.UP, -a + 1.3) * Basis(Vector3(0, 0, 1), PI / 2.0) * scale
+			o = _flat(p, 0.28)
+		else:
+			var in_trench: bool = s["state"] == "trench"
+			# Шаги: если боец сдвинулся — ноги качаются, тело чуть подпрыгивает.
+			var prev: Vector2 = walk_prev[i]
+			var spd := prev.distance_to(p) / maxf(delta, 0.001)
+			walk_prev[i] = p
+			if spd > 8.0:
+				walk_phase[i] = float(walk_phase[i]) + delta * 10.0
+				swing = sin(float(walk_phase[i])) * 0.55
+			b = Basis(Vector3.UP, -a) * scale
+			o = _flat(p, (-0.95 if in_trench else absf(swing) * 0.06))
+			if blob_shadows and not in_trench and sh_n < shadow.instance_count:
+				shadow.set_instance_transform(sh_n, Transform3D(Basis.from_scale(Vector3(0.6 * US, 1, 0.6 * US)), _flat(p + Vector2(4, 4), 0.03)))
+				sh_n += 1
+		upper.set_instance_transform(int(slot[1]), Transform3D(b, o))
+		for k in 2:
+			var side := -1.0 if k == 0 else 1.0
+			var hip := o + b * Vector3(0, 0.98, side * 0.1)
+			var lb := b * Basis(Vector3(0, 0, 1), swing * side)
+			lm.set_instance_transform(li + k, Transform3D(lb, hip))
 
 
 func _update_tanks(t: float) -> void:
 	var hull: MultiMesh = mm["hull"]
-	var track: MultiMesh = mm["track"]
+	var gear: MultiMesh = mm["gear"]
 	var turret: MultiMesh = mm["turret"]
 	var barrel: MultiMesh = mm["barrel"]
 	var stripe: MultiMesh = mm["stripe"]
+	var shadow: MultiMesh = mm["shadow"]
 	var skin: Dictionary = main.current_skin()
 	var n := 0
 	var smoke_i := 0
 	var deco_i := 0
+	var sc := Basis.from_scale(Vector3.ONE * TS)
+	var fp_tank: bool = main.view_mode == "fp_tank"
 	for tk in main.tanks:
 		var p: Vector2 = tk["pos"]
 		var a := float(tk["ang"])
 		var tur := float(tk["tur"])
 		var team := int(tk["team"])
 		var alive: bool = tk["alive"]
-		var col: Color = Color(0.36, 0.36, 0.30)
+		var col: Color = Color(0.46, 0.47, 0.40)
 		if team == 0:
 			col = main._skin_body(skin)
 		if not alive:
-			col = Color(0.14, 0.13, 0.12)
+			col = Color(0.12, 0.11, 0.1)
 		elif float(tk["hurt"]) > 0.0:
 			col = col.lerp(Color.WHITE, 0.45)
-		var hb := Basis(Vector3.UP, -a) * Basis.from_scale(Vector3.ONE * TS)
-		hull.set_instance_transform(n, Transform3D(hb, _flat(p, 1.05 * TS)))
-		var shadow: MultiMesh = mm["shadow"]
-		if sh_n < shadow.instance_count:
-			shadow.set_instance_transform(sh_n, Transform3D(Basis(Vector3.UP, -a) * Basis.from_scale(Vector3(4.6 * TS, 1, 2.8 * TS)), _flat(p + Vector2(6, 6), 0.03)))
-			sh_n += 1
+		var hb := Basis(Vector3.UP, -a) * sc
+		var base := _flat(p, 0.0)
+		hull.set_instance_transform(n, Transform3D(hb, base))
 		hull.set_instance_color(n, col)
-		var side := hb * Vector3(0, 0, 1)
-		for k in 2:
-			var sd := -1.0 if k == 0 else 1.0
-			track.set_instance_transform(n * 2 + k, Transform3D(hb, _flat(p, 0.5 * TS) + side * 1.85 * sd))
-			track.set_instance_color(n * 2 + k, Color(0.12, 0.12, 0.11))
-		var tb := Basis(Vector3.UP, -tur) * Basis.from_scale(Vector3.ONE * TS)
-		var tpos := _flat(p, 2.15 * TS) + hb * Vector3(-0.3, 0, 0)
+		gear.set_instance_transform(n, Transform3D(hb, base))
+		gear.set_instance_color(n, Color.WHITE if alive else Color(0.4, 0.4, 0.4))
+		if blob_shadows and sh_n < shadow.instance_count:
+			shadow.set_instance_transform(sh_n, Transform3D(Basis(Vector3.UP, -a) * Basis.from_scale(Vector3(4.4 * TS, 1, 2.6 * TS)), _flat(p + Vector2(6, 6), 0.03)))
+			sh_n += 1
+		var tb := Basis(Vector3.UP, -tur) * sc
+		var tpos := base + hb * Vector3(-0.3, 1.82, 0)
 		turret.set_instance_transform(n, Transform3D(tb, tpos))
-		turret.set_instance_color(n, col.lightened(0.06))
+		turret.set_instance_color(n, col.lightened(0.04))
 		var rk := float(tk["recoil"]) * 0.6
-		var bcol := col.darkened(0.25)
+		var bcol := col
 		if team == 0 and alive and skin.has("barrel") and skin.has("deco"):
 			bcol = skin["barrel"]
-		barrel.set_instance_transform(n, Transform3D(tb, tpos + tb * Vector3(3.6 - rk, 0.1, 0)))
+		barrel.set_instance_transform(n, Transform3D(tb, tpos + tb * Vector3(1.6 - rk, 0.42, 0)))
 		barrel.set_instance_color(n, bcol)
 		var scol: Color = Color(0.9, 0.15, 0.1)
 		if team == 0:
 			scol = skin["stripe"]
-		stripe.set_instance_transform(n, Transform3D(tb, tpos + tb * Vector3(-1.2, 0.55, 0)))
+		var st_b := tb
+		if fp_tank and is_same(tk, main.driven):
+			st_b = Basis.from_scale(Vector3.ONE * 0.001)  # не мешать обзору из люка
+		stripe.set_instance_transform(n, Transform3D(st_b, tpos + tb * Vector3(-0.6, 0.78, 0)))
 		stripe.set_instance_color(n, scol if alive else Color(0.1, 0.1, 0.1))
 		if not alive and smoke_i < smoke_pool.size():
 			var sm: CPUParticles3D = smoke_pool[smoke_i]
@@ -726,14 +831,11 @@ func _update_tanks(t: float) -> void:
 				sm.emitting = true
 			smoke_i += 1
 		if team == 0 and alive:
-			deco_i = _place_deco(deco_i, skin, tpos, tb, t)
+			deco_i = _place_deco(deco_i, skin, tpos + Vector3(0, 0.35 * TS, 0), tb, t)
 		n += 1
-	hull.visible_instance_count = n
-	(mm["shadow"] as MultiMesh).visible_instance_count = sh_n
-	track.visible_instance_count = n * 2
-	turret.visible_instance_count = n
-	barrel.visible_instance_count = n
-	stripe.visible_instance_count = n
+	for m in [hull, gear, turret, barrel, stripe]:
+		(m as MultiMesh).visible_instance_count = n
+	shadow.visible_instance_count = sh_n if blob_shadows else 0
 	for k in range(smoke_i, smoke_pool.size()):
 		(smoke_pool[k] as CPUParticles3D).emitting = false
 	for k in range(deco_i, deco_nodes.size()):
@@ -974,19 +1076,28 @@ func _update_drones(delta: float) -> void:
 		var d: Dictionary = main.drones[i]
 		var node: Node3D = drone_nodes[i]
 		var hidden: bool = d["state"] == "reload"
-		node.visible = not hidden
+		var fpv: bool = main.view_mode == "fp_drone" and d.get("manual", false)
+		node.visible = not hidden and not fpv
 		var sh: Node3D = node.get_meta("shadow")
-		sh.visible = not hidden
+		sh.visible = not hidden and blob_shadows
 		if hidden:
 			continue
-		sh.position = _flat(d["pos"], 0.04)
 		var p: Vector2 = d["pos"]
-		var hgt := 16.0 + sin(float(d["t"]) * 2.0 + i) * 0.8
-		if d["id"] == "kamikaze" and float(d["cd"]) <= 0.0:
+		sh.position = _flat(p, 0.04)
+		var hgt := DRONE_H + sin(float(d["t"]) * 2.0 + i) * 0.6
+		if d["id"] == "kamikaze" and float(d["cd"]) <= 0.0 and not d.get("manual", false):
 			hgt = 9.0
 		node.position = _flat(p, hgt)
+		# Дрон наклоняется туда, куда летит.
+		var prev: Vector2 = node.get_meta("prev", p)
+		var vel := (p - prev) / maxf(delta, 0.001)
+		node.set_meta("prev", p)
+		var heading := vel.angle() if vel.length() > 5.0 else float(node.get_meta("yaw", 0.0))
+		node.set_meta("yaw", heading)
+		var tilt := clampf(vel.length() / 400.0, 0.0, 0.3)
+		node.basis = Basis(Vector3.UP, -heading) * Basis(Vector3(0, 0, 1), -tilt) * Basis.from_scale(Vector3.ONE * 2.4)
 		for r in node.get_meta("rotors", []):
-			(r as Node3D).rotate_y(delta * 40.0)
+			(r as Node3D).rotate_y(delta * 45.0)
 		var li := int(d.get("laser", -1))
 		if li >= 0 and li < main.units.size():
 			var u: Dictionary = main.units[li]
@@ -1064,6 +1175,8 @@ func _draw_overlay() -> void:
 	for tk in main.tanks:
 		if not tk["alive"]:
 			continue
+		if main.view_mode == "fp_tank" and is_same(tk, main.driven):
+			continue
 		var wp := _flat(tk["pos"], 5.5)
 		if cam3.is_position_behind(wp):
 			continue
@@ -1088,3 +1201,141 @@ func _draw_overlay() -> void:
 		var k2 := float(s["hp"]) / float(s["max_hp"])
 		if k2 < 0.999:
 			overlay.draw_rect(Rect2(sp2 + Vector2(-14, 0), Vector2(28 * clampf(k2, 0.0, 1.0), 4)), Color(0.3, 0.9, 0.3) if k2 > 0.4 else Color(0.95, 0.3, 0.2))
+
+
+
+func apply_quality() -> void:
+	# Высокая графика — настоящие тени от солнца; низкая — простые круглые тени (быстрее).
+	var high: bool = main.save_data.get("gfx", "high") == "high"
+	sun.shadow_enabled = high
+	if mm.has("shadow"):
+		(mm["shadow"] as MultiMesh).visible_instance_count = 0
+	blob_shadows = not high
+	if weather != null:
+		weather.amount = int(weather_amount * (1.0 if high else 0.5))
+
+
+func _make_border() -> void:
+	# Вокруг поля — заснеженный лес и горы на горизонте, чтобы не было «края мира».
+	var r := RandomNumberGenerator.new()
+	r.seed = 4242
+	var W: Vector2 = main.world_size * S
+	var pines := MultiMesh.new()
+	pines.transform_format = MultiMesh.TRANSFORM_3D
+	pines.mesh = Models.pine()
+	pines.instance_count = 260
+	var k := 0
+	while k < pines.instance_count:
+		var p := Vector3(r.randf_range(-70.0, W.x + 70.0), 0, r.randf_range(-70.0, W.y + 70.0))
+		if p.x > -4.0 and p.x < W.x + 4.0 and p.z > -4.0 and p.z < W.y + 4.0:
+			continue
+		var sc := r.randf_range(0.8, 1.5)
+		pines.set_instance_transform(k, Transform3D(Basis(Vector3.UP, r.randf_range(0, TAU)) * Basis.from_scale(Vector3.ONE * sc), p))
+		k += 1
+	var pi := MultiMeshInstance3D.new()
+	pi.multimesh = pines
+	pi.material_override = vc_mat
+	add_child(pi)
+	var mts := MultiMesh.new()
+	mts.transform_format = MultiMesh.TRANSFORM_3D
+	mts.mesh = Models.mountain()
+	mts.instance_count = 36
+	var center := Vector3(W.x / 2.0, 0, W.y / 2.0)
+	for i in mts.instance_count:
+		var a := i * TAU / mts.instance_count + r.randf_range(-0.05, 0.05)
+		var dist := r.randf_range(330.0, 470.0)
+		var w := r.randf_range(80.0, 150.0)
+		var h := r.randf_range(45.0, 95.0)
+		var pos := center + Vector3(cos(a) * dist * 1.25, 0, sin(a) * dist)
+		mts.set_instance_transform(i, Transform3D(Basis(Vector3.UP, r.randf_range(0, TAU)) * Basis.from_scale(Vector3(w, h, w)), pos))
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mts
+	mi.material_override = vc_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+func on_battle_start() -> void:
+	# Бойцы: отдельная модель на каждую пару «команда + оружие», ноги — свои (шагают).
+	for key in soldier_mm.keys():
+		(soldier_mm[key] as MultiMesh).instance_count = 0
+	var counts := {}
+	soldier_slot.clear()
+	var leg_counts := [0, 0]
+	for i in main.soldiers.size():
+		var s: Dictionary = main.soldiers[i]
+		var team := int(s["team"])
+		var key := "%d_%s" % [team, s["kind"]]
+		counts[key] = int(counts.get(key, 0)) + 1
+		soldier_slot.append([key, int(counts[key]) - 1, team, leg_counts[team]])
+		leg_counts[team] += 2
+	for key in counts.keys():
+		var m := _soldier_mm(key)
+		m.instance_count = int(counts[key])
+	for team in 2:
+		var lm := _soldier_mm("leg_%d" % team)
+		lm.instance_count = leg_counts[team]
+	walk_prev.clear()
+	walk_phase.clear()
+	for i in main.soldiers.size():
+		walk_prev.append((main.soldiers[i]["pos"] as Vector2))
+		walk_phase.append(randf() * TAU)
+	_build_drones()
+	_build_lakes()
+
+
+func _soldier_mm(key: String) -> MultiMesh:
+	if soldier_mm.has(key):
+		return soldier_mm[key]
+	var mesh: Mesh
+	if key.begins_with("leg_"):
+		mesh = Models.soldier_leg(int(key.substr(4)))
+	else:
+		var parts := key.split("_")
+		mesh = Models.soldier_upper(int(parts[0]), parts[1])
+	var m := MultiMesh.new()
+	m.transform_format = MultiMesh.TRANSFORM_3D
+	m.mesh = mesh
+	var inst := MultiMeshInstance3D.new()
+	inst.multimesh = m
+	inst.material_override = vc_mat
+	add_child(inst)
+	soldier_mm[key] = m
+	return m
+
+
+func _build_lakes() -> void:
+	var lake: MultiMesh = mm["lake"]
+	var swamp: Color = main.theme["swamp"]
+	var water: Color = main.theme["water"]
+	var n := 0
+	for b in main.swamp_blobs:
+		if n + 1 >= lake.instance_count:
+			break
+		var r := float(b["r"]) * S
+		lake.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3(r, 1, r)), _flat(b["p"], 0.03)))
+		lake.set_instance_color(n, swamp.lightened(0.1))
+		n += 1
+	for b in main.swamp_blobs:
+		if n >= lake.instance_count:
+			break
+		var r2 := float(b["r"]) * S * 0.6
+		lake.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3(r2, 1, r2)), _flat(b["p"], 0.05)))
+		lake.set_instance_color(n, water)
+		n += 1
+	lake.visible_instance_count = n
+
+
+func _boom_fx() -> void:
+	# Новый взрыв — клубы дыма и снежная пыль (готовые излучатели частиц по кругу).
+	for e in main.booms:
+		if e.has("fx") or float(e["r"]) < 35.0:
+			continue
+		e["fx"] = true
+		var em: CPUParticles3D = boom_pool[boom_i]
+		boom_i = (boom_i + 1) % boom_pool.size()
+		em.position = _flat(e["pos"], 0.5)
+		em.scale_amount_min = float(e["r"]) * S * 0.25
+		em.scale_amount_max = float(e["r"]) * S * 0.55
+		em.restart()
+		em.emitting = true
