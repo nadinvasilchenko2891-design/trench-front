@@ -6,6 +6,7 @@ var page := "missions"
 var apage := 0  # страница достижений
 var spage := 0  # страница магазина
 var shop_msg := ""
+var shop_tab := "tanks"  # в магазине: «tanks» — раскраски танков, «drones» — дроны
 # Колесо удачи: угол и анимация.
 var wheel_ctrl: Control
 var wheel_angle := 0.0
@@ -132,6 +133,8 @@ func _turn(which: String, delta: int) -> void:
 		mpage = clampi(mpage + delta, 0, _pages(main.missions.size(), MISSIONS_PER_PAGE) - 1)
 	elif which == "a":
 		apage = clampi(apage + delta, 0, _pages(main.achievements.size(), ACH_PER_PAGE) - 1)
+	elif which == "d":
+		dpage = clampi(dpage + delta, 0, _pages(main.drone_list.size(), DRONES_PER_PAGE) - 1)
 	elif which == "s":
 		spage = clampi(spage + delta, 0, _pages(main.skins.size(), SHOP_PER_PAGE) - 1)
 	elif which == "g":
@@ -519,7 +522,25 @@ func _draw_skin_preview(c: Control, sk: Dictionary, hidden: bool) -> void:
 			c.draw_colored_polygon(pts, Color(1.0, 0.85, 0.2))
 
 
+func _set_shop_tab(tab: String) -> void:
+	shop_tab = tab
+	shop_msg = ""
+	rebuild()
+
+
 func _build_shop() -> void:
+	var tabs_row := HBoxContainer.new()
+	tabs_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	tabs_row.add_theme_constant_override("separation", 16)
+	root.add_child(tabs_row)
+	for st in [["tanks", "ТАНКИ"], ["drones", "ДРОНЫ"]]:
+		var tb := _button(st[1], Vector2(200, 54), 22)
+		tb.modulate = Color(1.0, 0.85, 0.3) if shop_tab == st[0] else Color.WHITE
+		tb.pressed.connect(_set_shop_tab.bind(st[0]))
+		tabs_row.add_child(tb)
+	if shop_tab == "drones":
+		_build_drone_shop()
+		return
 	var list: Array = main.skins
 	var total := _pages(list.size(), SHOP_PER_PAGE)
 	spage = clampi(spage, 0, total - 1)
@@ -683,3 +704,71 @@ func _build_wheel() -> void:
 	elif str(main.save_data.get("wheel_msg", "")) != "":
 		msg = "Последний приз: " + str(main.save_data["wheel_msg"])
 	col.add_child(_label(msg, 26, Color(1.0, 0.85, 0.3)))
+
+
+# ---------------------------------------------------------------- дроны в магазине
+
+const DRONES_PER_PAGE := 3
+var dpage := 0
+
+
+func _drone_action(id: String) -> void:
+	shop_msg = main.buy_or_toggle_drone(id)
+	main.sfx("coin", -4.0)
+	rebuild()
+
+
+func _draw_drone_preview(c: Control, d: Dictionary) -> void:
+	# Квадрокоптер сверху: корпус, четыре луча и винты.
+	var p := c.size / 2.0
+	var col: Color = d["color"]
+	for k in 4:
+		var a := PI / 4.0 + k * PI / 2.0
+		var tip := p + Vector2(cos(a), sin(a)) * 26.0
+		c.draw_line(p, tip, Color(0.15, 0.15, 0.15), 5.0)
+		c.draw_circle(tip, 13.0, Color(0.75, 0.8, 0.88, 0.6))
+		c.draw_arc(tip, 13.0, 0.0, TAU, 16, Color(0.3, 0.3, 0.35), 2.0)
+	c.draw_rect(Rect2(p - Vector2(13, 13), Vector2(26, 26)), col)
+	c.draw_rect(Rect2(p - Vector2(13, 13), Vector2(26, 26)), col.darkened(0.4), false, 2.0)
+	c.draw_circle(p + Vector2(9, 0), 4.0, col.lightened(0.4))
+
+
+func _build_drone_shop() -> void:
+	var list: Array = main.drone_list
+	var total := _pages(list.size(), DRONES_PER_PAGE)
+	dpage = clampi(dpage, 0, total - 1)
+	var head := _label(shop_msg if shop_msg != "" else "Дроны сами воюют в каждом бою. Сбить их нельзя. Купленного дрона можно оставить на базе.", 18, Color(0.6, 0.9, 1.0))
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(head)
+	_pager("d", dpage, total)
+	var first := dpage * DRONES_PER_PAGE
+	for i in range(first, mini(first + DRONES_PER_PAGE, list.size())):
+		var d: Dictionary = list[i]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 24)
+		root.add_child(row)
+		var prev := Control.new()
+		prev.custom_minimum_size = Vector2(110, 80)
+		prev.draw.connect(_draw_drone_preview.bind(prev, d))
+		row.add_child(prev)
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 0)
+		col.custom_minimum_size = Vector2(660, 0)
+		row.add_child(col)
+		col.add_child(_label(str(d["name"]), 26, Color(0.6, 0.9, 1.0)))
+		var dl := _label(str(d["desc"]), 15, Color(1, 1, 1, 0.8))
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.custom_minimum_size = Vector2(660, 0)
+		col.add_child(dl)
+		var owned: bool = main.drone_owned(d["id"])
+		var on: bool = main.drone_enabled(d["id"])
+		col.add_child(_label(("Куплен — " + ("в бою" if on else "на базе")) if owned else "Цена: %d монет" % int(d["price"]), 17, Color(1.0, 0.85, 0.3)))
+		var b: Button
+		if owned:
+			b = _button("ОСТАВИТЬ НА БАЗЕ" if on else "В БОЙ", Vector2(250, 64), 20)
+			b.modulate = Color(0.7, 1.0, 0.7) if not on else Color.WHITE
+		else:
+			b = _button("КУПИТЬ %d" % int(d["price"]), Vector2(250, 64), 22)
+			b.disabled = main.coins() < int(d["price"])
+		b.pressed.connect(_drone_action.bind(d["id"]))
+		row.add_child(b)

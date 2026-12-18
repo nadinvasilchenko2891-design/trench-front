@@ -273,6 +273,9 @@ func _draw_mm_units() -> void:
 			mm_units.draw_rect(Rect2(p - Vector2(3, 3), Vector2(6, 6)), col)
 		else:
 			mm_units.draw_rect(Rect2(p - Vector2(1, 1), Vector2(2, 2)), col)
+	for d in main.drones:
+		if d["state"] != "reload":
+			mm_units.draw_circle((d["pos"] as Vector2) * k, 3.5, Color(0.4, 0.9, 1.0))
 	if not main.santa.is_empty():
 		# Дед Мороз на мини-карте — золотая точка.
 		var sp: Vector2 = (main.santa["pos"] as Vector2) * k

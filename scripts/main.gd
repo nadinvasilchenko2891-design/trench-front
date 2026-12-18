@@ -217,6 +217,16 @@ var press_pos := Vector2.ZERO
 var menu
 var minigame
 var audio
+var view3d  # 3D-сцена боя (scripts/view3d.gd)
+var use_3d := true
+var test_args: Dictionary = {}  # ключи для проверки: --battle --mission=N --shot=путь --shot-time=сек
+var shot_done := false
+var trenches := TRENCHES
+var launcher_pos := LAUNCHER_POS
+var trench_top := TRENCH_TOP
+var trench_bottom := TRENCH_BOTTOM
+var gift_fall := GIFT_FALL
+var crater_count := 0  # сколько воронок появилось за бой (для 3D-земли)
 var paused := false
 var game_speed := 1  # 1 — обычная скорость боя, 2 — ускорение
 var in_battle := false
@@ -238,6 +248,9 @@ var fire_pending := false
 
 func _ready() -> void:
 	smoke = "--smoke" in OS.get_cmdline_user_args()
+	for a in OS.get_cmdline_user_args():
+		var parts: PackedStringArray = a.trim_prefix("--").split("=")
+		test_args[parts[0]] = parts[1] if parts.size() > 1 else "1"
 	cam = Camera2D.new()
 	add_child(cam)
 	cam.make_current()
@@ -276,6 +289,14 @@ func _ready() -> void:
 	add_child(audio)
 	audio.sound_on = bool(save_data.get("sound", true))
 	audio.music_on = bool(save_data.get("music", true)) and not smoke
+	# 3D-сцена боя. 2D-рисование мира выключается, интерфейс остаётся поверх.
+	if use_3d:
+		view3d = preload("res://scripts/view3d.gd").new()
+		view3d.main = self
+		add_child(view3d)
+		view3d.visible = false
+		bg.visible = false
+		decals.visible = false
 	if smoke:
 		save_data = _new_save()
 		save_data["coins"] = 5000
@@ -291,12 +312,16 @@ func _ready() -> void:
 		menu.set_page("minigames")
 		menu._turn("g", 2)
 		menu._turn("g", -2)
+
 		menu.set_page("calendar")
 		print("SMOKE: магазин: ", buy_or_select_skin("xmas"), "; ", buy_or_select_skin("gold"), "; раскраска ", current_skin()["name"])
 		save_data["coins"] = coins() + 30000
 		print("SMOKE: новогодние танки: ", buy_or_select_skin("ny_tree"), "; ", buy_or_select_skin("ny_snowman"), "; ", buy_or_select_skin("ny_santa"), "; ", buy_or_select_skin("ny_secret"))
 		save_data["coins"] = coins() + 35000
 		print("SMOKE: легендарный: ", buy_or_select_skin("ny_titan"))
+		save_data["coins"] = coins() + 40000
+		for dd in DRONES:
+			print("SMOKE: дрон: ", buy_or_toggle_drone(dd["id"]))
 		var spin1 := spin_wheel()
 		var spin2 := spin_wheel()
 		print("SMOKE: колесо: сектор ", spin1, ", ещё раз ", spin2, ", ", save_data["wheel_msg"], ", монет ", coins())
@@ -305,6 +330,8 @@ func _ready() -> void:
 		menu.set_page("achievements")
 		menu._turn("a", 1)
 		menu.set_page("shop")
+		menu._set_shop_tab("drones")
+		menu._turn("d", 1)
 		menu.set_page("wheel")
 		menu.start_spin()
 		var td := calendar_today()
@@ -312,6 +339,15 @@ func _ready() -> void:
 			print("SMOKE: календарь, окошко 1: ", open_calendar(1), ", повторно: «", open_calendar(1), "»")
 		else:
 			print("SMOKE: календарь, сегодня не декабрь, окошко 1 доступно: ", calendar_available(1))
+		if test_args.has("battle"):
+			# Для проверки: сразу бой (и, если надо, снимок экрана).
+			if test_args.has("skin"):
+				save_data["skins"][test_args["skin"]] = true
+				save_data["skin"] = test_args["skin"]
+			start_mission(int(test_args.get("mission", "0")))
+			if test_args.has("zoom"):
+				cam.zoom = Vector2.ONE * float(test_args["zoom"])
+			return
 		start_minigame("catch")
 	else:
 		go_menu()
@@ -392,7 +428,7 @@ func _new_save() -> Dictionary:
 	for u in UPGRADES:
 		up[u["id"]] = 0
 	return {"coins": 0, "up": up, "done": {}, "mg_best": {}, "cal": {}, "stats": {}, "ach": {},
-		"skins": {"base": true}, "skin": "base", "spin_day": "", "wheel_msg": "", "sound": true, "music": true}
+		"skins": {"base": true}, "skin": "base", "spin_day": "", "wheel_msg": "", "sound": true, "music": true, "drones": {}}
 
 
 func _load_save() -> void:
@@ -422,6 +458,10 @@ func _load_save() -> void:
 	save_data["skin"] = str(d.get("skin", "base"))
 	save_data["spin_day"] = str(d.get("spin_day", ""))
 	save_data["wheel_msg"] = str(d.get("wheel_msg", ""))
+	var dr_in = d.get("drones", {})
+	if dr_in is Dictionary:
+		for k in dr_in.keys():
+			save_data["drones"][str(k)] = bool(dr_in[k])
 	save_data["sound"] = bool(d.get("sound", true))
 	save_data["music"] = bool(d.get("music", true))
 	var cal_in = d.get("cal", {})
@@ -471,6 +511,8 @@ func mission_open(i: int) -> bool:
 
 func start_mission(i: int) -> void:
 	paused = false
+	if view3d != null:
+		view3d.visible = true
 	mission_idx = clampi(i, 0, missions.size() - 1)
 	cfg = missions[mission_idx]
 	theme = THEMES[int(cfg.get("theme", 0))]
@@ -540,6 +582,8 @@ func toggle_speed() -> void:
 
 func start_minigame(id: String) -> void:
 	in_battle = false
+	if view3d != null:
+		view3d.visible = false
 	hud.visible = false
 	menu.visible = false
 	minigame.start(id)
@@ -584,6 +628,7 @@ const ACHIEVEMENTS := [
 	{"id": "cal_10", "name": "Терпеливый", "desc": "Открой 10 окошек календаря", "stat": "cal", "goal": 10, "reward": 400},
 	{"id": "spins_7", "name": "Везунчик", "desc": "Крутни колесо удачи 7 раз", "stat": "spins", "goal": 7, "reward": 300},
 	{"id": "skin_1", "name": "Модник", "desc": "Купи раскраску танка в магазине", "stat": "skins", "goal": 1, "reward": 200},
+	{"id": "drone_1", "name": "Пилот дронов", "desc": "Купи первого дрона", "stat": "drones", "goal": 1, "reward": 300},
 	{"id": "upg_max", "name": "Максимум", "desc": "Прокачай любой навык до 10 уровня", "stat": "upg_max", "goal": 10, "reward": 1000},
 ]
 var achievements := ACHIEVEMENTS
@@ -601,6 +646,8 @@ func stat(name: String) -> int:
 			return save_data["cal"].size()
 		"skins":
 			return maxi(0, save_data["skins"].size() - 1)
+		"drones":
+			return save_data["drones"].size()
 		"upg_max":
 			var best := 0
 			for u in UPGRADES:
@@ -819,6 +866,8 @@ func go_menu() -> void:
 	drive = false
 	driven = {}
 	hud.visible = false
+	if view3d != null:
+		view3d.visible = false
 	menu.visible = true
 	menu.open_current()
 	menu.rebuild()
@@ -871,6 +920,8 @@ func _make_terrain() -> void:
 	if bg != null:
 		bg.queue_redraw()
 	hud.terrain_changed()
+	if view3d != null:
+		view3d.rebuild_terrain()
 
 
 func _build_swamp_grid() -> void:
@@ -926,6 +977,7 @@ func _start_battle() -> void:
 	touches.clear()
 	gifts.clear()
 	_reset_event()
+	_spawn_drones()
 	rage_t = 0.0
 	tanks_killed = 0
 	decals_dirty = true
@@ -1152,6 +1204,7 @@ func _battle_step(dt: float) -> void:
 		_separate_tanks()
 		_update_gifts(dt)
 		_update_event(dt)
+		_update_drones(dt)
 		_update_grad(dt)
 	_rebuild_grid()
 	if winner == -1:
@@ -1178,6 +1231,19 @@ func _battle_step(dt: float) -> void:
 
 
 func _after_battle_step(dt: float) -> void:
+	if test_args.has("follow"):
+		# Для снимков: камера над первым нашим танком (или дроном).
+		var focus: Array = drones if test_args["follow"] == "drone" else tanks
+		for f in focus:
+			if (f.get("alive", true)) and int(f.get("team", 0)) == 0:
+				cam.position = f["pos"]
+				break
+	if test_args.has("shot") and not shot_done and battle_time >= float(test_args.get("shot-time", "8")):
+		shot_done = true
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(test_args["shot"])
+		print("SHOT: ", test_args["shot"], " fps ", Engine.get_frames_per_second())
+		get_tree().quit()
 	if message_t > 0.0:
 		message_t -= dt
 	if drive and not driven.is_empty():
@@ -1199,7 +1265,7 @@ func _smoke_script() -> void:
 		[1.0, "tank"], [2.0, "squad"], [3.0, "grad"], [4.0, "bazooka"],
 		[5.0, "drive"], [6.0, "fire"], [7.0, "tapfire"], [9.0, "undrive"],
 		[10.0, "attack"], [14.0, "return"], [16.0, "attack"], [30.0, "grad"],
-		[11.0, "gift"], [15.0, "gifttap"], [17.0, "giftkinds"], [3.0, "santa"], [24.0, "santacheck"], [6.0, "pause"],
+		[11.0, "gift"], [15.0, "gifttap"], [17.0, "giftkinds"], [3.0, "santa"], [24.0, "santacheck"], [6.0, "pause"], [28.0, "drones"],
 	]
 	for p in plan:
 		var key := "%s_%s" % [p[0], p[1]]
@@ -1246,6 +1312,8 @@ func _smoke_script() -> void:
 				toggle_speed()
 				sfx("gift")
 				print("SMOKE: пауза и скорость ок, звуков готово ", audio.sounds.size(), ", нот в мелодии ", audio.song.size(), ", время боя ", snappedf(bt, 0.1))
+			"drones":
+				print("SMOKE: дроны в бою: ", drones.size(), ", статистика ", drone_stats)
 			"santacheck":
 				print("SMOKE: Дед Мороз: полётов ", santa_flights, ", сброшено подарков ", santa_dropped, ", салютов в небе ", fireworks.size())
 			"giftkinds":
@@ -1352,6 +1420,8 @@ func get_hint() -> String:
 
 
 func get_view_rect() -> Rect2:
+	if view3d != null and view3d.visible:
+		return view3d.view_rect()
 	var half := get_viewport_rect().size * 0.5 / cam.zoom.x
 	return Rect2(cam.position - half, half * 2.0)
 
@@ -1462,7 +1532,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			if sd.position.distance_to(press_pos) > 14.0:
 				drag_moved = true
 			if drag_moved and not drive:
-				cam.position -= sd.relative / cam.zoom.x
+				if view3d != null:
+					# В 3D сдвигаем камеру ровно на столько, на сколько палец сдвинул точку земли.
+					var w0: Vector2 = view3d.screen_to_world(sd.position - sd.relative)
+					var w1: Vector2 = view3d.screen_to_world(sd.position)
+					cam.position -= (w1 - w0).limit_length(400.0)
+				else:
+					cam.position -= sd.relative / cam.zoom.x
 		else:
 			var nd := _pinch_distance()
 			if pinch_dist > 0.0:
@@ -1492,7 +1568,7 @@ func _pinch_distance() -> float:
 
 
 func _zoom_by(f: float) -> void:
-	cam.zoom = Vector2.ONE * clampf(cam.zoom.x * f, 0.3, 1.6)
+	cam.zoom = Vector2.ONE * clampf(cam.zoom.x * f, 0.3, 3.0 if view3d != null else 1.6)
 
 
 func _on_tap(screen_pos: Vector2) -> void:
@@ -1501,11 +1577,15 @@ func _on_tap(screen_pos: Vector2) -> void:
 	if hud.minimap_hit(screen_pos):
 		cam.position = hud.minimap_to_world(screen_pos)
 		return
-	var world: Vector2 = get_canvas_transform().affine_inverse() * screen_pos
+	var world: Vector2 = view3d.screen_to_world(screen_pos) if view3d != null else get_canvas_transform().affine_inverse() * screen_pos
 	_tap_world(world)
 
 
 func _clamp_camera() -> void:
+	if view3d != null:
+		# В 3D камера смотрит на точку карты: держим эту точку в пределах поля.
+		cam.position = cam.position.clamp(Vector2(150, 150), WORLD - Vector2(150, 150))
+		return
 	var half := get_viewport_rect().size * 0.5 / cam.zoom.x
 	var p := cam.position
 	p.x = WORLD.x / 2.0 if half.x * 2.0 >= WORLD.x else clampf(p.x, half.x, WORLD.x - half.x)
@@ -1938,6 +2018,7 @@ func _spawn_shot(from: Vector2, to: Vector2, team: int, dmg: float, spread: floa
 		"dmg": dmg,
 		"kind": kind,
 		"left": d.length() + (300.0 if kind == "bullet" else 0.0),
+		"len": d.length(),
 	})
 
 
@@ -1977,6 +2058,7 @@ func _explode(pos: Vector2, team: int, dmg: float, radius: float, kind: String) 
 	_sfx_at("boom", pos, -4.0 if kind == "mine" else -7.0)
 	booms.append({"pos": pos, "t": 0.0, "r": radius})
 	craters.append({"pos": pos, "r": radius * 0.45})
+	crater_count += 1
 	if craters.size() > 160:
 		craters.pop_front()
 	decals_dirty = true
@@ -2042,6 +2124,229 @@ func _damage(u: Dictionary, dmg: float, kind: String) -> void:
 const GIFT_FALL := 2.5  # сколько секунд подарок летит на парашюте
 const GIFT_LIFE := 45.0  # сколько секунд лежит на земле
 const GIFT_KINDS := ["coins", "coins", "coins", "rage", "heal", "repair", "upgrade"]
+
+
+# ================================================================ дроны
+
+# Дроны покупаются в магазине и сами воюют в каждом бою. Сбить их нельзя.
+const DRONES := [
+	{"id": "scout", "name": "Дрон-сапёр", "price": 2000, "color": Color(0.30, 0.75, 0.40),
+		"desc": "Летит впереди и взрывает вражеские мины раньше, чем на них наступят твои бойцы"},
+	{"id": "medic", "name": "Дрон-медик", "price": 3000, "color": Color(0.95, 0.95, 1.0),
+		"desc": "Висит над ранеными и лечит всех вокруг: бойцов и танки"},
+	{"id": "bomber", "name": "Дрон-бомбардировщик", "price": 4500, "color": Color(0.40, 0.45, 0.50),
+		"desc": "Каждые 7 секунд сбрасывает бомбу на самую большую группу врагов"},
+	{"id": "kamikaze", "name": "Дрон-камикадзе", "price": 6000, "color": Color(0.85, 0.25, 0.15),
+		"desc": "Каждые 14 секунд врезается в самый крепкий вражеский танк — 350 урона"},
+	{"id": "santa", "name": "Новогодний дрон", "price": 8000, "color": Color(0.85, 0.10, 0.15),
+		"desc": "Каждые 25 секунд приносит подарок прямо к твоим бойцам"},
+	{"id": "laser", "name": "Ледяной дрон-лазер", "price": 12000, "color": Color(0.40, 0.85, 1.0),
+		"desc": "Без остановки бьёт ледяным лучом по ближайшему врагу"},
+]
+var drone_list := DRONES
+var drones: Array = []  # дроны в текущем бою
+var bombs: Array = []  # падающие бомбы дронов
+var drone_stats: Dictionary = {}
+
+
+func drone_owned(id: String) -> bool:
+	return save_data["drones"].has(id)
+
+
+func drone_enabled(id: String) -> bool:
+	return bool(save_data["drones"].get(id, false))
+
+
+func buy_or_toggle_drone(id: String) -> String:
+	for d in DRONES:
+		if d["id"] != id:
+			continue
+		if not drone_owned(id):
+			if coins() < int(d["price"]):
+				return "Не хватает монет"
+			save_data["coins"] = coins() - int(d["price"])
+			save_data["drones"][id] = true
+			write_save()
+			return "Куплен «%s» — он уже в бою!" % d["name"]
+		save_data["drones"][id] = not drone_enabled(id)
+		write_save()
+		return "«%s» %s" % [d["name"], "летит в бой" if drone_enabled(id) else "остаётся на базе"]
+	return ""
+
+
+func _drone_info(id: String) -> Dictionary:
+	for d in DRONES:
+		if d["id"] == id:
+			return d
+	return {}
+
+
+func _spawn_drones() -> void:
+	drones.clear()
+	bombs.clear()
+	drone_stats = {"mines": 0, "bombs": 0, "hits": 0, "healed": 0, "gifts": 0}
+	var i := 0
+	for d in DRONES:
+		if not drone_enabled(d["id"]):
+			continue
+		var home := Vector2(200.0, 500.0 + i * 180.0)
+		drones.append({"id": d["id"], "team": 0, "pos": home, "home": home, "cd": 2.0 + i, "state": "fly",
+			"tgt": Vector2(-1, -1), "laser": -1, "t": 0.0, "scan": 0.0})
+		i += 1
+
+
+func _our_front() -> Vector2:
+	# Самая передняя точка наших войск (откуда дроны начинают работу).
+	var best := Vector2(400.0, 1000.0)
+	for u in units:
+		if u["alive"] and int(u["team"]) == 0:
+			var p: Vector2 = u["pos"]
+			if p.x > best.x:
+				best = p
+	return best
+
+
+func _drone_move(d: Dictionary, target: Vector2, speed: float, dt: float) -> bool:
+	# Летит к точке; возвращает true, когда долетел.
+	var p: Vector2 = d["pos"]
+	var delta := target - p
+	if delta.length() <= speed * dt + 2.0:
+		d["pos"] = target
+		return true
+	d["pos"] = p + delta.normalized() * speed * dt
+	return false
+
+
+func _update_drones(dt: float) -> void:
+	if drones.is_empty() and bombs.is_empty():
+		return
+	var front := _our_front()
+	for d in drones:
+		d["t"] = float(d["t"]) + dt
+		d["cd"] = float(d["cd"]) - dt
+		d["scan"] = float(d["scan"]) - dt
+		var hover := front + Vector2(140.0, sin(float(d["t"]) * 0.7 + float(d["home"].y)) * 160.0)
+		match String(d["id"]):
+			"scout":
+				var tgt: Vector2 = d["tgt"]
+				if tgt.x < 0.0 and float(d["cd"]) <= 0.0 and float(d["scan"]) <= 0.0:
+					d["scan"] = 1.0
+					# Ближайшая к нашим войскам ещё не взорванная мина.
+					var best_d := INF
+					for m in mines:
+						if not m["alive"]:
+							continue
+						var mp: Vector2 = m["pos"]
+						var dist := mp.distance_to(front)
+						if dist < best_d and dist < 900.0:
+							best_d = dist
+							tgt = mp
+					d["tgt"] = tgt
+				if tgt.x >= 0.0:
+					if _drone_move(d, tgt, 200.0, dt):
+						for m in mines:
+							if m["alive"] and (m["pos"] as Vector2).distance_to(tgt) < 5.0:
+								m["alive"] = false
+								_explode(tgt, 0, 80.0, 70.0, "mine")
+								drone_stats["mines"] += 1
+								_say("Дрон-сапёр взорвал мину!")
+						d["tgt"] = Vector2(-1, -1)
+						d["cd"] = 2.5
+				else:
+					_drone_move(d, hover, 160.0, dt)
+			"medic":
+				if float(d["scan"]) <= 0.0:
+					d["scan"] = 1.0
+					var worst := 1.0
+					var tgt2 := hover
+					for u in units:
+						if u["alive"] and int(u["team"]) == 0:
+							var k := float(u["hp"]) / float(u["max_hp"])
+							if k < worst:
+								worst = k
+								tgt2 = u["pos"]
+					d["tgt"] = tgt2
+				_drone_move(d, d["tgt"], 170.0, dt)
+				var dp: Vector2 = d["pos"]
+				for u in units:
+					if u["alive"] and int(u["team"]) == 0 and dp.distance_to(u["pos"]) < 130.0:
+						var before := float(u["hp"])
+						u["hp"] = minf(float(u["max_hp"]), before + (5.0 if u["tank"] else 10.0) * dt)
+						drone_stats["healed"] += float(u["hp"]) - before
+			"bomber":
+				var tgt3: Vector2 = d["tgt"]
+				if tgt3.x < 0.0 and float(d["cd"]) <= 0.0:
+					# Самая плотная группа врагов.
+					var best_n := 0
+					for u in units:
+						if not u["alive"] or int(u["team"]) != 1:
+							continue
+						var up: Vector2 = u["pos"]
+						var n := 0
+						for v in units:
+							if v["alive"] and int(v["team"]) == 1 and up.distance_to(v["pos"]) < 90.0:
+								n += 1
+						if n > best_n:
+							best_n = n
+							tgt3 = up
+					d["tgt"] = tgt3
+				if tgt3.x >= 0.0:
+					if _drone_move(d, tgt3, 230.0, dt):
+						bombs.append({"pos": tgt3, "t": 0.0})
+						drone_stats["bombs"] += 1
+						d["tgt"] = Vector2(-1, -1)
+						d["cd"] = 7.0
+				else:
+					_drone_move(d, hover, 160.0, dt)
+			"kamikaze":
+				if d["state"] == "reload":
+					if float(d["cd"]) <= 0.0:
+						d["state"] = "fly"
+						d["pos"] = d["home"]
+					continue
+				var victim: Dictionary = {}
+				var best_hp := 0.0
+				for t in tanks:
+					if t["alive"] and int(t["team"]) == 1 and float(t["hp"]) > best_hp:
+						best_hp = float(t["hp"])
+						victim = t
+				if victim.is_empty():
+					victim = _nearest_enemy(d["pos"], 0, INF, false)
+				if victim.is_empty() or float(d["cd"]) > 0.0:
+					_drone_move(d, hover, 160.0, dt)
+					continue
+				if _drone_move(d, victim["pos"], 340.0, dt):
+					_explode(d["pos"], 0, 350.0, 55.0, "rocket")
+					drone_stats["hits"] += 1
+					d["state"] = "reload"
+					d["cd"] = 14.0
+			"santa":
+				_drone_move(d, hover + Vector2(-120.0, 0), 160.0, dt)
+				if float(d["cd"]) <= 0.0:
+					d["cd"] = 25.0
+					_spawn_gift(front + Vector2(-60.0 + randf_range(-40.0, 40.0), randf_range(-60.0, 60.0)))
+					drone_stats["gifts"] += 1
+			"laser":
+				d["laser"] = -1
+				var target: Dictionary = _cached(d, "lt", 420.0, false, dt)
+				if target.is_empty():
+					var far := _nearest_enemy(d["pos"], 0, INF, false)
+					if not far.is_empty():
+						_drone_move(d, far["pos"], 170.0, dt)
+				else:
+					var tp: Vector2 = target["pos"]
+					if (d["pos"] as Vector2).distance_to(tp) > 260.0:
+						_drone_move(d, tp, 170.0, dt)
+					_damage(target, 28.0 * dt, "laser")
+					d["laser"] = int(target["id"])
+	var keep: Array = []
+	for b in bombs:
+		b["t"] = float(b["t"]) + dt
+		if float(b["t"]) >= 0.6:
+			_explode(b["pos"], 0, 130.0, 75.0, "grad")
+		else:
+			keep.append(b)
+	bombs = keep
 
 
 # ================================================================ новогодний эвент: Дед Мороз и салют
@@ -2371,6 +2676,50 @@ func _draw_xmas_tree(c: CanvasItem, p: Vector2, s: float) -> void:
 	var star := p + Vector2(0, -56) * s
 	c.draw_circle(star, 8.0 * s, Color(1.0, 0.85, 0.2))
 	c.draw_circle(star, 4.0 * s, Color(1.0, 1.0, 0.7))
+
+
+func decor_positions() -> Dictionary:
+	# Где стоят ёлки и снеговики на поле — то же расположение, что и в 2D.
+	var r := RandomNumberGenerator.new()
+	r.seed = 99 + mission_idx
+	var trees_out: Array = []
+	var men_out: Array = []
+	for team in 2:
+		for x in TRENCHES[team]:
+			var y := TRENCH_TOP - 20.0
+			while y < TRENCH_BOTTOM + 20.0:
+				r.randf_range(-4.0, 4.0)
+				r.randf_range(9.0, 14.0)
+				y += 22.0
+	for y in [260.0, 700.0, 1300.0, 1740.0]:
+		trees_out.append([Vector2(90.0, float(y)), 1.2])
+		trees_out.append([Vector2(WORLD.x - 90.0, float(y)), 1.2])
+	trees_out.append([Vector2(150.0, 870.0), 1.6])
+	var placed: Array = []
+	var trees_left := 14
+	var men_left := 10
+	var tries := 0
+	while (trees_left > 0 or men_left > 0) and tries < 400:
+		tries += 1
+		var p := Vector2(r.randf_range(560.0, WORLD.x - 560.0), r.randf_range(120.0, WORLD.y - 120.0))
+		if _in_swamp(p) or _in_swamp(p + Vector2(0, 40)):
+			continue
+		var free := true
+		for q in placed:
+			if p.distance_to(q) < 170.0:
+				free = false
+				break
+		if not free:
+			continue
+		placed.append(p)
+		if trees_left > 0 and (men_left == 0 or tries % 2 == 0):
+			trees_out.append([p, r.randf_range(0.9, 1.3)])
+			trees_left -= 1
+		else:
+			men_out.append([p, r.randf_range(0.9, 1.2)])
+			men_left -= 1
+	men_out.append([Vector2(240.0, 1180.0), 1.3])
+	return {"trees": trees_out, "men": men_out}
 
 
 func _draw_xmas_static(c: CanvasItem) -> void:
@@ -2769,7 +3118,7 @@ func _draw_decals() -> void:
 
 
 func _draw() -> void:
-	if not in_battle:
+	if not in_battle or use_3d:
 		return
 	var view := get_view_rect().grow(160.0)
 	# Когда карта отдалена, бойцы и танки рисуются упрощённо — их всё равно не разглядеть.
